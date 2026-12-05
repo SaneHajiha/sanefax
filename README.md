@@ -27,3 +27,6 @@ Fresh installation on Issabel 5 / EL8 with Asterisk fax capabilities. Persian RT
 
 ## 0.24 experimental adaptive modem selection
 Read-only bounded HylaFAX transfer-log observations matched by exact tag, job ID and dial string. New explicit submissions prefer an idle alternate modem after T1 failure or a previously successful idle modem. No automatic retry, no native SendFAX, no global modem or trunk changes. Missing read permissions degrade to default modem. CONNECT is not SIP answer; no live audio, adaptive IVR or per-job T1 control implemented. Validate log access on target before relying on observations.
+
+## 0.25 adaptive speed
+The per-job sendfax -B maximum rate is reduced only following observed training failures; T1 failures do not imply a high-speed training problem. Explicit new submissions only, one dial. No live audio interception, adaptive IVR or live T1 adjustment implemented. Existing fixed comma sequence preserved. Validate -B support and permissions on target.

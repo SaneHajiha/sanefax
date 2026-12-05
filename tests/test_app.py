@@ -348,3 +348,20 @@ class SmartObservationTests(unittest.TestCase):
   self.assertEqual(worker.choose_modem(c,'124',['ttyIAX1','ttyIAX2']),'localhost')
  def test_t1_message(self):
   self.assertIn('شکست مذاکره',app.failure_help('No answer (T.30 T1 timeout)'))
+
+class AdaptiveSpeedTests(unittest.TestCase):
+ def test_speed(self):
+  import worker,sqlite3
+  c=sqlite3.connect(':memory:')
+  c.execute('CREATE TABLE fax_observations(job,dial,outcome)')
+  c.execute('CREATE TABLE fax_plans(job,speed)')
+  self.assertEqual(worker.adaptive_plan(c,'123'),(14400,'baseline'))
+  c.execute("INSERT INTO fax_observations VALUES('a','123','t1')")
+  self.assertEqual(worker.adaptive_plan(c,'123'),(14400,'t1'))
+  c.execute("INSERT INTO fax_observations VALUES('b','123','training')")
+  self.assertEqual(worker.adaptive_plan(c,'123'),(9600,'training'))
+  c.execute("INSERT INTO fax_plans VALUES('b',9600)")
+  self.assertEqual(worker.adaptive_plan(c,'123'),(7200,'training'))
+  c.execute("INSERT INTO fax_observations VALUES('c','123','success')")
+  c.execute("INSERT INTO fax_plans VALUES('c',7200)")
+  self.assertEqual(worker.adaptive_plan(c,'123'),(7200,'known'))

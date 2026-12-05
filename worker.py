@@ -109,6 +109,16 @@ def choose_modem(c,dial,rows):
   if other:return other[0]+'@localhost'
  if last[1]=='success' and last[0] in available:return last[0]+'@localhost'
  return 'localhost'
+def adaptive_plan(c,dial):
+ # Only training errors justify rate reduction. T1 precedes speed negotiation.
+ last=c.execute("SELECT o.outcome,p.speed FROM fax_observations o LEFT JOIN fax_plans p ON p.job=o.job WHERE o.dial=? ORDER BY o.rowid DESC LIMIT 1",(dial,)).fetchone()
+ if not last:return 14400,'baseline'
+ outcome,speed=last
+ speed=speed if speed in (4800,7200,9600,12000,14400) else 14400
+ if outcome=='training':return {14400:9600,12000:9600,9600:7200,7200:4800,4800:4800}[speed],'training'
+ if outcome=='success':return speed,'known'
+ if outcome=='t1':return speed,'t1'
+ return speed,'baseline'
 def tick():
  try:rows=snapshot()
  except (OSError,subprocess.SubprocessError,ValueError) as e:
@@ -141,13 +151,15 @@ def tick():
   try:idle=re.findall(r'^Modem (ttyIAX\d+) .*Running and idle',client(['faxstat','-h','localhost','-s']),re.M)
   except (OSError,subprocess.SubprocessError):idle=[]
   host=choose_modem(c,dial,idle)
+  speed,reason=adaptive_plan(c,dial)
   tag='SF'+i
   if any(r[1]==tag for r in rows):
    c.execute("UPDATE jobs SET status='unknown',engine_tag=?,detail='No confirmed result: existing tag' WHERE id=?",(tag,i));return
+  c.execute('INSERT OR REPLACE INTO fax_plans VALUES(?,?,?,?,?)',(i,speed,dial.count(','),host,reason))
   c.execute("UPDATE jobs SET status='dispatching',stage='submitting',started=?,attempts=attempts+1,engine_tag=?,dial_number=? WHERE id=?",(int(time.time()),tag,dial,i))
  # Durable intent is committed before the external submission. Never re-submit on timeout/crash.
  try:
-  out=client(['sendfax','-h',host,'-n','-m','-i',tag,'-t','1','-T','1','-d',dial,str(pdf)])
+  out=client(['sendfax','-h',host,'-n','-m','-B',str(speed),'-i',tag,'-t','1','-T','1','-d',dial,str(pdf)])
   ids=re.findall(r'request id is (\d+)',out,re.I)
   if len(ids)!=1:raise ValueError('Unconfirmed submission')
   with db() as c:c.execute("UPDATE jobs SET engine_id=?,stage=CASE WHEN stage='cancel_requested' THEN stage ELSE 'hylafax_queued' END WHERE id=?",(ids[0],i))
