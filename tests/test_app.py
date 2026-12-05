@@ -425,3 +425,19 @@ class UpgradePanelTests(PanelTests):
   r=self.client.get('/?tab=settings',base_url='https://localhost')
   self.assertEqual(r.status_code,200)
   self.assertIn(b'upgrade-steps',r.data)
+
+class ActualIaxRouteTests(unittest.TestCase):
+ def test_actual_user_not_peer(self):
+  import worker
+  def run(command):
+   if command=='iax2 show users':return '6100 secret auth from-internal Yes Host\n6102 secret auth from-internal Yes Host'
+   return "[ Included context 'bad-number' ]\n '_X.' => Congestion"
+  self.assertFalse(worker.smart_path_ok(run))
+ def test_actual_user_custom_route(self):
+  import worker
+  def run(command):
+   if command=='iax2 show users':return '6100 secret auth from-internal Yes Host\n6102 secret auth from-internal Yes Host'
+   return "[ Included context 'from-internal-custom' ]\n '_88997XXXXXXXXXXXX' => Goto(sanefax-smart-entry,token,1)\n '_X.' => Congestion"
+  self.assertTrue(worker.smart_path_ok(run))
+ def test_unclaimed_error(self):
+  self.assertIn('اشغال واقعی مقصد تایید نشده',app.failure_help('Smart route unclaimed: Busy'))

@@ -23,6 +23,26 @@ def peer(n):
  out=ast('iax2 show peer '+n)
  m=re.search(r'^\s*Context\s*:\s*(\S+)',out,re.M)
  return m[1] if m else 'unknown'
+def iax_user_contexts(output):
+ # The CLI includes secrets: only return the two required context values.
+ result={}
+ for line in output.splitlines():
+  f=line.split()
+  if len(f)>=5 and f[0] in ('6100','6102'):
+   matches=[v for v in f if v in ('from-internal','sanefax-modems')]
+   if len(matches)==1:result[f[0]]=matches[0]
+ return result
+def smart_path_ok(run):
+ users=iax_user_contexts(run('iax2 show users'))
+ if set(users)!= {'6100','6102'}:return False
+ for context in set(users.values()):
+  out=run('dialplan show 88997000000000000@'+context)
+  if context=='from-internal':
+   if 'from-internal-custom' not in out or 'Goto(sanefax-smart-entry,' not in out:return False
+  elif 'sanefax-smart-entry' not in out or 'SaneFax one-time route' not in out:return False
+  if out.find('_88997XXXXXXXXXXXX')<0:return False
+  if "'_X.'" in out and out.find("'_X.'")<out.find('_88997XXXXXXXXXXXX'):return False
+ return True
 def check():
  checks=[]
  def add(label,fn,expect):
@@ -30,9 +50,9 @@ def check():
    value=fn();ok=bool(expect(value));detail=str(value)[:100]
   except Exception as e:ok=False;detail=type(e).__name__
   checks.append(dict(label=label,ok=ok,detail=detail))
- add('مودم 6100',lambda:peer('6100'),lambda x:x=='sanefax-modems')
- add('مودم 6102',lambda:peer('6102'),lambda x:x=='sanefax-modems')
- add('مسیر اختصاصی',lambda:'sanefax-smart-entry' in ast('dialplan show sanefax-modems'),bool)
+ add('IAX User 6100',lambda:iax_user_contexts(ast('iax2 show users')).get('6100','unknown'),lambda x:x in ('from-internal','sanefax-modems'))
+ add('IAX User 6102',lambda:iax_user_contexts(ast('iax2 show users')).get('6102','unknown'),lambda x:x in ('from-internal','sanefax-modems'))
+ add('مسیر اختصاصی واقعی',lambda:smart_path_ok(ast),bool)
  add('پایش سیگنال',lambda:'Asynchronously detects a tone' in ast('core show function TONE_DETECT'),bool)
  add('تحلیل صوت',lambda:'Info about Application' in ast('core show application ToneScan'),bool)
  add('تشخیص سکوت',lambda:'Info about Application' in ast('core show application WaitForSilence'),bool)
@@ -54,17 +74,8 @@ def prepare():
   changed=False;old=None;st=None
   try:
    if not idle():report('blocked',check(),'تماس یا فکس جدید مشاهده شد.');return
-   if CONF.is_symlink() or not CONF.is_file():raise ValueError('unexpected custom config')
-   st=CONF.stat();old=CONF.read_text()
-   contexts=[peer(n) for n in ('6100','6102')]
-   if any(x not in ('from-internal','sanefax-modems') for x in contexts):raise ValueError('unexpected existing peer context')
-   if contexts!=['sanefax-modems']*2:
-    if 'BEGIN SANEFAX SMART' in old or re.search(r'^\s*\[(6100|6102)\]',old,re.M):raise ValueError('existing peer override requires review')
-    backup=BASE/('iax-custom-'+str(time.time_ns())+'.bak')
-    atomic(backup,old,0o600)
-    atomic(CONF,old+BLOCK,stat.S_IMODE(st.st_mode),st.st_uid,st.st_gid);changed=True
-    if Path('/usr/sbin/restorecon').exists():cmd('/usr/sbin/restorecon',str(CONF))
-    ast('iax2 reload')
+   # No peer overrides needed; retain existing configuration unchanged.
+   if not smart_path_ok(ast):raise ValueError('reserved route not resolved in actual IAX user context')
    # Grant only read on transfer log. No broad access to other fax session files.
    cmd('/usr/bin/setfacl','-m','u:asterisk:r--','/var/spool/hylafax/etc/xferfaxlog')
    checks=check()

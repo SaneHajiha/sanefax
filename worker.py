@@ -51,6 +51,8 @@ def sync(rows):
    if state=='D' and total>0 and pages==total:
     c.execute("UPDATE jobs SET status='success',stage='' WHERE id=?",(i,))
    elif state=='F':
+    token=c.execute('SELECT claimed FROM fax_route_tokens WHERE job=?',(i,)).fetchone()
+    if token and not token[0]:c.execute("UPDATE jobs SET detail=? WHERE id=?",('Smart route unclaimed: '+detail[:400],i))
     c.execute("UPDATE jobs SET status=?,stage='' WHERE id=?",('unknown' if pages else 'failed',i))
    elif state=='D':
     c.execute("UPDATE jobs SET status='unknown',stage='',detail='No confirmed result: page count mismatch' WHERE id=?",(i,))
@@ -121,17 +123,32 @@ def adaptive_plan(c,dial):
  if outcome=='success':return speed,'known'
  if outcome=='t1':return speed,'t1'
  return speed,'baseline'
+def iax_user_contexts(output):
+ # The CLI includes secrets: only return the two required context values.
+ result={}
+ for line in output.splitlines():
+  f=line.split()
+  if len(f)>=5 and f[0] in ('6100','6102'):
+   matches=[v for v in f if v in ('from-internal','sanefax-modems')]
+   if len(matches)==1:result[f[0]]=matches[0]
+ return result
+def smart_path_ok(run):
+ users=iax_user_contexts(run('iax2 show users'))
+ if set(users)!= {'6100','6102'}:return False
+ for context in set(users.values()):
+  out=run('dialplan show 88997000000000000@'+context)
+  if context=='from-internal':
+   if 'from-internal-custom' not in out or 'Goto(sanefax-smart-entry,' not in out:return False
+  elif 'sanefax-smart-entry' not in out or 'SaneFax one-time route' not in out:return False
+  if out.find('_88997XXXXXXXXXXXX')<0:return False
+  if "'_X.'" in out and out.find("'_X.'")<out.find('_88997XXXXXXXXXXXX'):return False
+ return True
 def smart_ready():
- # Flag is root-controlled. Never send a routing token through a normal dialplan.
  if not SMART_FLAG.exists():return False
  try:
   st=SMART_FLAG.stat()
   if st.st_uid!=0 or st.st_mode&0o022:return False
-  for peer in ('6100','6102'):
-   out=subprocess.run(['asterisk','-rx','iax2 show peer '+peer],capture_output=True,text=True,check=True,timeout=5).stdout
-   if not re.search(r'^\s*Context\s*:\s*sanefax-modems\s*$',out,re.M):return False
-  out=subprocess.run(['asterisk','-rx','dialplan show sanefax-modems'],capture_output=True,text=True,check=True,timeout=5).stdout
-  return 'sanefax-smart-entry' in out
+  return smart_path_ok(lambda command:subprocess.run(['asterisk','-rx',command],capture_output=True,text=True,check=True,timeout=5).stdout)
  except (OSError,subprocess.SubprocessError):return False
 def route_budget(c,dial,requested,before):
  requested=max(15,min(180,int(requested)))
@@ -198,14 +215,13 @@ def tick():
   if any(r[1]==tag for r in rows):
    c.execute("UPDATE jobs SET status='unknown',engine_tag=?,detail='No confirmed result: existing tag' WHERE id=?",(tag,i));return
   transport=dial
-  if settings.get('smart_live','0')=='1':
-   if not ready:
-    c.execute("UPDATE jobs SET status='failed',detail='Smart prerequisites: system permission or modem context not verified' WHERE id=?",(i,));return
+  if settings.get('smart_live','0')=='1' and ready:
    try:
     ring,scan=route_budget(c,dial,requested_ring,before)
     transport=make_route(c,i,settings.get('dial_prefix','')+n,digits,ring,scan)
    except ValueError:
     c.execute("UPDATE jobs SET status='failed',detail='Conversion or policy error: unsupported smart route' WHERE id=?",(i,));return
+  if settings.get('smart_live','0')=='1' and not ready:reason='smart_safe_fallback'
   c.execute('INSERT OR REPLACE INTO fax_plans VALUES(?,?,?,?,?)',(i,speed,0 if transport!=dial else dial.count(','),host,reason))
   c.execute("UPDATE jobs SET status='dispatching',stage='submitting',started=?,attempts=attempts+1,engine_tag=?,dial_number=? WHERE id=?",(int(time.time()),tag,dial,i))
  # Durable intent is committed before the external submission. Never re-submit on timeout/crash.

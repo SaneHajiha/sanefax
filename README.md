@@ -45,3 +45,6 @@ Admin-only infrastructure check/prepare/disable requests handled by fixed root h
 
 ## 0.30 update center
 Stale install request redirects with explanatory flash instead of HTTP 409. Installed and candidate version displayed separately. Live region includes action controls. Root updater reports real phase boundaries from script output; no simulated percentages. VERSION metadata is fetched at the candidate SHA. Existing CI gating retained. Live server update remains to be verified.
+
+## 0.31
+Reserved token route in from-internal-custom; AGI still requires authenticated modem channel and one-time database token. Actual IAX user default context checked before dispatch; no additional IAX overrides. Ordinary route fallback only before external submission. Unclaimed token failure distinguished from busy. Verify actual dialplan resolution and live fax after upgrade. Existing peer overrides are not automatically removed.
