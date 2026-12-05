@@ -22,24 +22,29 @@ import sqlite3
 c=sqlite3.connect('/var/lib/sanefax/shared/fax.db')
 if c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatching','unknown')").fetchone():raise SystemExit('Resolve outstanding fax before upgrade')
 PY
-asterisk -rx 'core show application SendDTMF' | grep -q Synopsis
+capabilities=$(asterisk -rx 'core show application SendDTMF')
+grep -q Synopsis <<< "$capabilities"
 systemctl stop sanefax-legacy.timer sanefax-legacy.service
 systemctl stop sanefax-worker sanefax-web
 cp -a /opt/sanefax/{app.py,worker.py,legacy.py} "$backup/"
 cp -a /var/lib/sanefax/shared/fax.db "$backup/"
 cp -a /etc/asterisk/sanefax.conf "$backup/"
 # Restore code and database on failure; no Asterisk or HylaFAX config changes.
-rollback(){ echo "Update failed; restoring previous code and database"; systemctl stop sanefax-web sanefax-worker || true; cp -a "$backup/"{app.py,worker.py,legacy.py} /opt/sanefax/; cp -a "$backup/fax.db" /var/lib/sanefax/shared/; cp -a "$backup/sanefax.conf" /etc/asterisk/sanefax.conf; asterisk -rx "dialplan reload" || true; systemctl start sanefax-web sanefax-worker sanefax-legacy.timer || true; }
-trap 'rollback' ERR
+rollback(){ echo "Update failed; restoring previous code and database"; systemctl stop sanefax-web sanefax-worker sanefax-legacy.timer sanefax-legacy.service || true; cp -a "$backup/"{app.py,worker.py,legacy.py} /opt/sanefax/; cp -a "$backup/fax.db" /var/lib/sanefax/shared/; cp -a "$backup/sanefax.conf" /etc/asterisk/sanefax.conf; asterisk -rx "dialplan reload" || true; systemctl start sanefax-web sanefax-worker sanefax-legacy.timer || true; for attempt in $(seq 1 20); do if curl --noproxy '*' -ksf https://127.0.0.1:9443/login >/dev/null; then echo 'Rollback HTTPS health check passed'; return 0; fi; sleep 1; done; journalctl -u sanefax-web -n 40 --no-pager; return 1; }
+trap 'rc=$?; echo "Update failed at line $LINENO (exit $rc): $BASH_COMMAND" >&2; trap - ERR; rollback; exit "$rc"' ERR
 install -m 644 app.py worker.py legacy.py /opt/sanefax/
 install -o asterisk -g asterisk -m 0644 sanefax.conf /etc/asterisk/sanefax.conf
 asterisk -rx 'dialplan reload'
-asterisk -rx 'dialplan show sanefax-tx' | grep -q SendDTMF
+dialplan=$(asterisk -rx 'dialplan show sanefax-tx')
+printf '%s\n' "$dialplan"
+grep -q SendDTMF <<< "$dialplan"
 chmod -R a+rX /opt/sanefax/venv
 chown sanefax:sanefax /var/lib/sanefax/shared/fax.db
 chmod 0660 /var/lib/sanefax/shared/fax.db
 setfacl -m u:asterisk:rw /var/lib/sanefax/shared/fax.db
-systemd-run --quiet --wait --pipe --uid=sanefax --gid=sanefax --property=WorkingDirectory=/opt/sanefax --property=EnvironmentFile=/etc/sanefax.env /opt/sanefax/venv/bin/python -c 'import app'
+echo '[Migration] Initializing database schema'
+systemd-run --wait --pipe --uid=sanefax --gid=sanefax --property=WorkingDirectory=/opt/sanefax --property=EnvironmentFile=/etc/sanefax.env --property=UMask=0007 /opt/sanefax/venv/bin/python -c 'import app'
+echo '[Web] Starting and checking HTTPS'
 systemctl reset-failed sanefax-web sanefax-worker
 systemctl start sanefax-web
 for i in $(seq 1 20); do
@@ -72,8 +77,8 @@ UNIT
 systemctl daemon-reload
 systemctl enable --now sanefax-legacy.timer
 systemctl start sanefax-legacy.service || journalctl -u sanefax-legacy -n 15 --no-pager
-trap - ERR
 systemctl start sanefax-worker
 systemctl is-active sanefax-web sanefax-worker
+trap - ERR
 echo "Update complete. Backup: $backup"
 echo "Open https://$(hostname -I | awk '{print $1}'):9443"
