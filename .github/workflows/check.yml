@@ -11,6 +11,6 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt
-      - run: python -m py_compile app.py worker.py result.py
-      - run: bash -n install.sh && bash -n backup.sh
+      - run: python -m py_compile app.py worker.py result.py legacy.py
+      - run: bash -n install.sh && bash -n backup.sh && bash -n update.sh
       - run: python -m unittest discover -s tests -v

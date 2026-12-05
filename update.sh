@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+[[ $EUID == 0 ]] || exit 1
+[[ -d /opt/sanefax/venv && -f /etc/sanefax.env && -f /var/lib/sanefax/shared/fax.db ]] || { echo "Existing installation required"; exit 1; }
+[[ ${SANEFAX_REF:-} =~ ^[0-9a-f]{40}$ ]] || { echo "Set SANEFAX_REF"; exit 1; }
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+git clone -q https://github.com/SaneHajiha/sanefax.git "$tmp/src"
+git -C "$tmp/src" checkout -q --detach "$SANEFAX_REF"
+cd "$tmp/src"
+/opt/sanefax/venv/bin/python -m py_compile app.py worker.py legacy.py
+backup=/root/sanefax-update-$(date +%Y%m%d-%H%M%S)
+install -d -m 700 "$backup"
+# Refuse to interrupt a dispatch in progress or uncertain state.
+python3.11 - <<'PY'
+import sqlite3
+c=sqlite3.connect('/var/lib/sanefax/shared/fax.db')
+if c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatching','unknown')").fetchone():raise SystemExit('Resolve outstanding fax before upgrade')
+PY
+systemctl stop sanefax-worker sanefax-web
+cp -a /opt/sanefax/{app.py,worker.py} "$backup/"
+cp -a /var/lib/sanefax/shared/fax.db "$backup/"
+# Restore code and database on failure; no Asterisk or HylaFAX config changes.
+rollback(){ echo "Update failed; restoring previous code and database"; systemctl stop sanefax-web sanefax-worker || true; cp -a "$backup/"{app.py,worker.py} /opt/sanefax/; cp -a "$backup/fax.db" /var/lib/sanefax/shared/; systemctl start sanefax-web sanefax-worker || true; }
+trap 'rollback' ERR
+install -m 644 app.py worker.py legacy.py /opt/sanefax/
+chmod -R a+rX /opt/sanefax/venv
+chown sanefax:sanefax /var/lib/sanefax/shared/fax.db
+chmod 0660 /var/lib/sanefax/shared/fax.db
+setfacl -m u:asterisk:rw /var/lib/sanefax/shared/fax.db
+systemd-run --quiet --wait --pipe --uid=sanefax --gid=sanefax --property=WorkingDirectory=/opt/sanefax --property=EnvironmentFile=/etc/sanefax.env /opt/sanefax/venv/bin/python -c 'import app'
+systemctl reset-failed sanefax-web sanefax-worker
+systemctl start sanefax-web
+for i in $(seq 1 20); do
+ if curl --noproxy '*' -ksf https://127.0.0.1:9443/login >/dev/null; then break; fi
+ sleep 1
+done
+curl --noproxy '*' -ksf https://127.0.0.1:9443/login >/dev/null
+systemctl start sanefax-worker
+# Read-only legacy integration under existing asterisk identity, no new privileges.
+cat > /etc/systemd/system/sanefax-legacy.service <<'UNIT'
+[Unit]
+Description=SaneFax legacy archive scan
+[Service]
+Type=oneshot
+User=asterisk
+SupplementaryGroups=sanefax
+UMask=0007
+NoNewPrivileges=true
+PrivateTmp=true
+ExecStart=/opt/sanefax/venv/bin/python /opt/sanefax/legacy.py
+UNIT
+cat > /etc/systemd/system/sanefax-legacy.timer <<'UNIT'
+[Unit]
+Description=Periodic SaneFax legacy scan
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now sanefax-legacy.timer
+systemctl start sanefax-legacy.service || journalctl -u sanefax-legacy -n 15 --no-pager
+systemctl is-active sanefax-web sanefax-worker
+echo "Update complete. Backup: $backup"
+echo "Open https://$(hostname -I | awk '{print $1}'):9443"
