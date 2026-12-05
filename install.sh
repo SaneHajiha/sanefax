@@ -118,11 +118,26 @@ done
 runuser -u sanefax -- /opt/sanefax/venv/bin/python -c "import flask, gunicorn"
 echo "[5/6] Starting services..."
 systemctl daemon-reload
+# Initialize schema once, before the worker or concurrent Gunicorn processes can create the DB.
+(
+ cd /opt/sanefax
+ # Read environment via systemd instead of sourcing shell.
+ systemd-run --quiet --wait --pipe --uid=sanefax --gid=sanefax --property=WorkingDirectory=/opt/sanefax --property=EnvironmentFile=/etc/sanefax.env --property=UMask=0007 /opt/sanefax/venv/bin/python -c 'import app'
+)
+chown sanefax:sanefax /var/lib/sanefax/shared/fax.db
+chmod 0660 /var/lib/sanefax/shared/fax.db
+setfacl -m u:asterisk:rw /var/lib/sanefax/shared/fax.db
 systemctl enable --now sanefax-web
+# Verify actual HTTP readiness, not simply that systemd has launched a process.
+for attempt in $(seq 1 30); do
+ if curl --noproxy '*' --fail --silent --cacert /etc/sanefax-tls/cert.pem https://127.0.0.1:9443/login >/dev/null; then break; fi
+ sleep 1
+done
+curl --noproxy '*' --fail --silent --show-error --cacert /etc/sanefax-tls/cert.pem https://127.0.0.1:9443/login >/dev/null || { journalctl -u sanefax-web -n 40 --no-pager; exit 1; }
 systemctl enable --now sanefax-worker
 systemctl is-active sanefax-web sanefax-worker
 echo "[6/6] Services active. Checking local HTTPS..."
-curl --retry 5 --retry-connrefused --fail --silent --show-error --cacert /etc/sanefax-tls/cert.pem --resolve SaneFax:9443:127.0.0.1 https://SaneFax:9443/login >/dev/null
+curl --noproxy '*' --retry 5 --retry-connrefused --fail --silent --show-error --cacert /etc/sanefax-tls/cert.pem --resolve SaneFax:9443:127.0.0.1 https://SaneFax:9443/login >/dev/null
 echo "SaneFax experimental installed. URL: https://$(hostname -I | awk '{print $1}'):9443"
 echo "Username: admin | Password: selected during install"
 echo "Firewall unchanged: permit 9443 only from $cidr if required."
