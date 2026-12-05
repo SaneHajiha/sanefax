@@ -68,3 +68,6 @@ Discover virtual fax extension IDs from Issabel fax table and match incoming fax
 Event-triggered updater using systemd.path fixed request markers, timer retained for maintenance. Explicit requests prioritized. Immediate client feedback, separate POST/poll locks, half-second status polling, no ignored click during status fetch. Server blocks duplicate running/pending requests and refuses install if checked candidate changed. No privilege elevation in browser. Web restart temporarily interrupts status fetch; actual deployment testing required.
 
 0.37.1: Correct Python quoting of protocol report migration filter using SQL parameter binding.
+
+## 0.38
+Decode bounded Class 1 HDLC trace subset from actual supplied Job 19 (NSF/CSI/DIS/TSI/DCS/CFR/MCF/PPS/DCN), validate frame shape and modem OK; extract receiver capabilities, training, modulation and page events. TCF inferred from explicit successful training, not independently decoded waveform. Correct SEND recv MCF direction. Backfill reports v3. On new submission, cap rate to last successful peer's explicit REMOTE best rate only if DIS is observed and adaptive speed enabled. No change to ECM, trunk or native SendFAX; no automatic redial. Independent waveform and RTP metrics still not implemented.

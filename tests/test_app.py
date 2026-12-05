@@ -526,3 +526,30 @@ class ImmediateUpdaterTests(PanelTests):
   t=self.login()
   with patch.object(app,'upgrade_status',return_value={'state':'running'}):
    self.assertEqual(self.client.post('/upgrade/check',data={'csrf':t},headers={'X-SaneFax-Async':'1'},base_url='https://localhost').status_code,409)
+
+class ClassOneTraceTests(unittest.TestCase):
+ def test_supplied_class1_trace(self):
+  import worker
+  traces=['--> HDLC<15:FF C8 01 00 73 5F 23 01 FB C1 01 01 18 90 61>','--> [2:OK]','REMOTE best rate 9600 bit/s','REMOTE format support: MH, MR, MMR','REMOTE supports T.30 Annex A, 256-byte ECM','USE 9600 bit/s','USE error correction mode','SEND training at v.29 9600 bit/s','<-- HDLC<7:FF C8 C1 00 62 1F 22>','--> [2:OK]','--> HDLC<5:FF C8 21 57 BE>','--> [2:OK]','TRAINING succeeded','SEND begin page','--> HDLC<5:FF C8 31 45 8F>','--> [2:OK]','SEND recv MCF (message confirmation)','SEND end page','SESSION END']
+  report=worker.parse_session_report(['Dec 05 23:45:%02d.00: [1]: %s'%(i,x) for i,x in enumerate(traces)])
+  for key in ('rx_DIS','tx_DCS','tx_TCF','rx_CFR','rx_MCF'):self.assertIn(key,report['protocol'])
+  self.assertEqual(report['protocol']['rx_MCF']['count'],1)
+  self.assertNotIn('tx_MCF',report['protocol'])
+  self.assertEqual(report['remote']['max_speed'],9600)
+  self.assertEqual(report['negotiated']['modulation'],'v.29')
+  self.assertEqual(report['negotiated']['ecm'],'on')
+ def test_unconfirmed_or_truncated_frame(self):
+  import worker
+  self.assertIsNone(worker.decode_hdlc('--> HDLC<15:FF C8 01>'))
+  r=worker.parse_session_report(['Dec 05 23:45:00.00: [1]: --> HDLC<5:FF C8 21 57 BE>','Dec 05 23:45:01.00: [1]: --> [5:ERROR]'])
+  self.assertNotIn('rx_CFR',r['protocol'])
+ def test_peer_capability_policy(self):
+  import worker,json
+  c=sqlite3.connect(':memory:')
+  c.executescript('CREATE TABLE fax_observations(job,dial,outcome);CREATE TABLE fax_plans(job,speed);CREATE TABLE fax_session_reports(job,data);')
+  c.execute("INSERT INTO fax_observations VALUES('a','123','success')")
+  c.execute("INSERT INTO fax_plans VALUES('a',14400)")
+  c.execute("INSERT INTO fax_session_reports VALUES('a',?)",(json.dumps({'version':3,'remote':{'max_speed':9600},'protocol':{'rx_DIS':{'count':1}}}),))
+  self.assertEqual(worker.protocol_adaptive_plan(c,'123'),(9600,'remote_capability'))
+  c.execute("INSERT INTO fax_observations VALUES('b','123','t1')")
+  self.assertEqual(worker.protocol_adaptive_plan(c,'123'),(14400,'t1'))

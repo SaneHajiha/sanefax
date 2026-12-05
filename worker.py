@@ -84,8 +84,27 @@ def session_metrics(lines):
  def delta(v):
   return round(v-dial,2) if v is not None and dial is not None and 0<=v-dial<=3600 else None
  return delta(connect),delta(end)
+# Class 1 HylaFAX trace uses wire-bit-order FCF bytes, not canonical printed T.30 codes.
+# Restricted to frames observed in the supplied successful Class 1 SEND trace.
+HDLC_FCF={0x04:'NSF',0x02:'CSI',0x01:'DIS',0xc2:'TSI',0xc1:'DCS',0x21:'CFR',0x31:'MCF',0xfd:'PPS',0xdf:'DCN'}
+def decode_hdlc(trace):
+ m=re.fullmatch(r'(-->|<--)\s+HDLC<(\d+):([0-9A-Fa-f ]+)>',trace)
+ if not m:return None
+ try:raw=bytes.fromhex(m[3])
+ except ValueError:return None
+ if len(raw)!=int(m[2]) or len(raw)<3 or raw[0]!=255 or raw[1] not in (0xc0,0xc8):return None
+ direction='rx' if m[1]=='-->' else 'tx'
+ # Incoming trace includes FCS; outgoing command trace excludes it.
+ if direction=='rx' and len(raw)<5:return None
+ name=HDLC_FCF.get(raw[2])
+ if not name:return None
+ if (direction,name) not in {('rx','NSF'),('rx','CSI'),('rx','DIS'),('tx','TSI'),('tx','DCS'),('rx','CFR'),('rx','MCF'),('tx','PPS'),('tx','DCN')}:return None
+ return direction,name
 def parse_session_report(lines):
- events=[];counts={'v21':0,'hdlc':0};first={};protocol={};negotiated={}
+ events=[];counts={'v21':0,'hdlc':0};first={};protocol={};negotiated={};remote={};pending=None;training=False
+ def mark(key,t,source):
+  if key not in protocol:protocol[key]=dict(time=t,count=0,source=source)
+  protocol[key]['count']+=1
  def record(key,label,state,detail,stamp):
   if key not in first:
    first[key]=len(events);events.append(dict(label=label,state=state,detail=detail,time=stamp))
@@ -93,14 +112,40 @@ def parse_session_report(lines):
   m=re.match(r'^\w{3} \d{2} (\d{2}:\d{2}:\d{2}\.\d+):',line)
   if not m:continue
   t=m[1]
-  # Decode only explicit HylaFAX protocol trace lines, not arbitrary hex or CONNECT.
+  # Accept raw HDLC only when the modem command sequence subsequently reports OK.
   trace=line.split(']: ',1)[-1]
-  frame=re.search(r'(?:^|\s)(SEND|RECV|RECEIVE)\s+(?:HDLC\s+)?(DIS|DCS|TCF|CFR|FTT|MCF|EOP|MPS|EOM|DCN|DTC|PPR|RNR|RR|RTN|RTP|PPS)\b',trace,re.I)
+  decoded=decode_hdlc(trace)
+  if decoded:pending=(decoded,t)
+  elif trace=='--> [2:OK]' and pending:
+   (direction,name),stamp=pending
+   mark(direction+'_'+name,stamp,'Class 1 HDLC + modem OK')
+   record(direction+'_'+name,name,'done','HDLC · '+direction.upper(),stamp)
+   pending=None
+  elif re.search(r'(?:ERROR|NO CARRIER|TIMEOUT|BAD FCS|SESSION END)',trace,re.I):pending=None
+  rate=re.fullmatch(r'REMOTE best rate (\d{4,5}) bit/s',trace)
+  if rate and int(rate[1]) in (2400,4800,7200,9600,12000,14400,16800,19200,21600,24000,26400,28800,31200,33600):remote['max_speed']=int(rate[1])
+  for prefix,key in [('NSF remote fax equipment: ','equipment'),('NSF remote station ID: ','station'),('REMOTE max ','capability'),('REMOTE format support: ','formats'),('REMOTE supports ','support'),('REMOTE best vres ','resolution')]:
+   if trace.startswith(prefix):
+    value=trace[len(prefix):][:160]
+    if key in ('capability','support'):remote.setdefault(key,[]);remote[key]=list(dict.fromkeys(remote[key]+[value]))[:12]
+    else:remote[key]=value
+  train=re.fullmatch(r'SEND training at (v\.\d+) (\d+) bit/s',trace,re.I)
+  if train:
+   training=True;negotiated['modulation']=train[1];record('training_start','شروع آموزش مودم','done',train[0],t)
+  if trace=='TRAINING succeeded' and training:
+   mark('tx_TCF',t,'TRAINING succeeded (implicit TCF)')
+   record('training_success','آموزش مودم','done','TRAINING succeeded',t)
+   training=False
+  if trace.startswith('TRAINING failed'):
+   record('training_failed','آموزش مودم','failed',trace[:120],t);training=False
+  if trace=='SEND begin page':record('page_begin','شروع انتقال صفحه','done','SEND begin page',t)
+  if trace=='SEND end page':record('page_end','پایان انتقال صفحه','done','SEND end page',t)
+  if trace.startswith('USE 2-D ') or trace.startswith('USE 1-D '):negotiated['format']=trace[4:][:80]
+  frame=re.search(r'^(SEND|RECV|RECEIVE)\s+(?:(send|recv)\s+)?(?:HDLC\s+)?(DIS|DCS|TCF|CFR|FTT|MCF|EOP|MPS|EOM|DCN|DTC|PPR|RNR|RR|RTN|RTP|PPS)\b',trace,re.I)
   if frame:
-   direction='tx' if frame[1].upper()=='SEND' else 'rx'
-   name=frame[2].upper();key=direction+'_'+name
-   if key not in protocol:protocol[key]=dict(time=t,count=0)
-   protocol[key]['count']+=1
+   direction='tx' if (frame[2] or frame[1]).upper()=='SEND' else 'rx'
+   name=frame[3].upper();key=direction+'_'+name
+   if key not in protocol:mark(key,t,'explicit HylaFAX trace');record(key,name,'done','HylaFAX · '+direction.upper(),t)
   for name in ('CNG','CED'):
    if re.search(r'\b(?:detected|received|sending|sent)\s+'+name+r'\b|\b'+name+r'\s+(?:tone\s+)?(?:detected|received|sent)\b',trace,re.I):
     key='tone_'+name
@@ -120,10 +165,10 @@ def parse_session_report(lines):
   elif 'SESSION END' in line:record('end','پایان نشست','done','پایان فعالیت مودم',t)
  for key in counts:
   if key in first:events[first[key]]['detail']+=' · '+str(counts[key])+' بار'
- return dict(version=2,events=events,counts=counts,protocol=protocol,negotiated=negotiated)
+ return dict(version=3,events=sorted(events,key=lambda e:e['time']),counts=counts,protocol=protocol,negotiated=negotiated,remote=remote)
 def observe(c):
  c.execute('CREATE TABLE IF NOT EXISTS fax_session_reports(job TEXT PRIMARY KEY,data TEXT NOT NULL)')
- for job,commid in c.execute("SELECT job,commid FROM fax_observations WHERE job NOT IN (SELECT job FROM fax_session_reports WHERE data LIKE ?)",('%"version": 2%',)).fetchall():
+ for job,commid in c.execute("SELECT job,commid FROM fax_observations WHERE job NOT IN (SELECT job FROM fax_session_reports WHERE data LIKE ?)",('%"version": 3%',)).fetchall():
   if not re.fullmatch(r'\d{9}',commid):continue
   try:lines=bounded_tail(H/'log'/('c'+commid))
   except OSError:continue
@@ -171,6 +216,18 @@ def adaptive_plan(c,dial):
  if outcome=='success':return speed,'known'
  if outcome=='t1':return speed,'t1'
  return speed,'baseline'
+def protocol_adaptive_plan(c,dial):
+ speed,reason=adaptive_plan(c,dial)
+ # A successful earlier call with confirmed DIS and explicit REMOTE best rate
+ # is evidence of peer capability, not a local audio-quality estimate.
+ last=c.execute("SELECT o.outcome,r.data FROM fax_observations o LEFT JOIN fax_session_reports r ON r.job=o.job WHERE o.dial=? ORDER BY o.rowid DESC LIMIT 1",(dial,)).fetchone()
+ if not last or last[0]!='success' or not last[1]:return speed,reason
+ try:
+  report=json.loads(last[1]);cap=report.get('remote',{}).get('max_speed')
+  if report.get('version')!=3 or not report.get('protocol',{}).get('rx_DIS'):return speed,reason
+  if cap in (4800,7200,9600,12000,14400) and cap<speed:return cap,'remote_capability'
+ except (TypeError,ValueError,AttributeError):pass
+ return speed,reason
 def iax_user_contexts(output):
  # The CLI includes secrets: only return the two required context values.
  result={}
@@ -258,7 +315,7 @@ def tick():
   try:idle=re.findall(r'^Modem (ttyIAX\d+) .*Running and idle',client(['faxstat','-h','localhost','-s']),re.M)
   except (OSError,subprocess.SubprocessError):idle=[]
   host=choose_modem(c,dial,idle) if settings.get('smart_modem','1')=='1' else 'localhost'
-  speed,reason=adaptive_plan(c,dial) if settings.get('smart_speed','1')=='1' else (14400,'baseline')
+  speed,reason=protocol_adaptive_plan(c,dial) if settings.get('smart_speed','1')=='1' else (14400,'baseline')
   tag='SF'+i
   if any(r[1]==tag for r in rows):
    c.execute("UPDATE jobs SET status='unknown',engine_tag=?,detail='No confirmed result: existing tag' WHERE id=?",(tag,i));return
