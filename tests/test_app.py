@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile, os, io, unittest
 from pathlib import Path
 from werkzeug.security import generate_password_hash
@@ -332,3 +333,18 @@ class HylaTests(unittest.TestCase):
    with app.db() as c:self.assertEqual(c.execute('SELECT status FROM jobs WHERE id=?',(i,)).fetchone()[0],'success')
   finally:
    with app.db() as c:c.execute('DELETE FROM jobs WHERE id=?',(i,))
+
+class SmartObservationTests(unittest.TestCase):
+ def test_session_metrics(self):
+  import worker
+  self.assertEqual(worker.session_metrics(['Dec 05 21:40:22.20: [1]: DIAL 123','Dec 05 21:40:33.81: [1]: --> [7:CONNECT]','Dec 05 21:41:21.43: [1]: SESSION END']),(11.61,59.23))
+ def test_modem_choice(self):
+  import worker
+  c=sqlite3.connect(':memory:')
+  c.execute('CREATE TABLE fax_observations(dial,modem,outcome)')
+  self.assertEqual(worker.choose_modem(c,'123',['ttyIAX1','ttyIAX2']),'localhost')
+  c.execute("INSERT INTO fax_observations VALUES('123','ttyIAX1','t1')")
+  self.assertEqual(worker.choose_modem(c,'123',['ttyIAX1','ttyIAX2']),'ttyIAX2@localhost')
+  self.assertEqual(worker.choose_modem(c,'124',['ttyIAX1','ttyIAX2']),'localhost')
+ def test_t1_message(self):
+  self.assertIn('شکست مذاکره',app.failure_help('No answer (T.30 T1 timeout)'))

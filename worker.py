@@ -1,5 +1,8 @@
 import os,re,time,json,sqlite3,subprocess,shutil,fcntl,tempfile
+from datetime import datetime
+
 from pathlib import Path
+H=Path('/var/spool/hylafax')
 R=Path('/var/lib/sanefax/shared'); S=Path('/var/spool/asterisk'); D=S/'sanefax-data'
 def db():return sqlite3.connect(R/'fax.db',timeout=15)
 def update(i,s,d='',p=0):
@@ -59,6 +62,53 @@ def sync(rows):
     client(['faxrm','-h','localhost',j])
     with db() as c:c.execute("UPDATE jobs SET status='unknown',stage='cancel_requested',detail='No confirmed result: removal requested; verify destination' WHERE id=?",(i,))
    except (OSError,subprocess.SubprocessError):pass
+def bounded_tail(path,limit=262144):
+ with path.open('rb') as f:
+  f.seek(0,2);size=f.tell();f.seek(max(0,size-limit))
+  data=f.read(limit).decode('utf-8','replace')
+ return data.splitlines()[1:] if size>limit else data.splitlines()
+def session_metrics(lines):
+ dial=connect=end=None
+ for line in lines:
+  m=re.match(r'^(\w{3} \d{2} \d{2}:\d{2}:\d{2}\.\d+):',line)
+  if not m:continue
+  try:t=datetime.strptime(m[1],'%b %d %H:%M:%S.%f').replace(year=2000).timestamp()
+  except ValueError:continue
+  if ']: DIAL ' in line and dial is None:dial=t
+  if ']: --> [7:CONNECT]' in line and dial is not None and connect is None:connect=t
+  if 'SESSION END' in line:end=t
+ def delta(v):
+  return round(v-dial,2) if v is not None and dial is not None and 0<=v-dial<=3600 else None
+ return delta(connect),delta(end)
+def observe(c):
+ # Only exact job tag + numeric job ID; no matching by destination or date.
+ jobs={r[1]:(r[0],r[2],r[3],r[4]) for r in c.execute("SELECT id,engine_tag,engine_id,dial_number,status FROM jobs WHERE engine_tag!='' AND engine_id!='' AND status IN ('success','failed') AND id NOT IN (SELECT job FROM fax_observations)")}
+ if not jobs:return
+ try:lines=bounded_tail(H/'etc/xferfaxlog')
+ except OSError:return
+ for line in lines:
+  f=line.split('\t')
+  if len(f)<14 or f[1]!='SEND':continue
+  tag=f[5].strip('"'); match=jobs.get(tag)
+  if not match:continue
+  i,jid,dial,status=match
+  if f[4]!=jid or f[7].strip('"')!=dial or not re.fullmatch(r'ttyIAX[0-9]+',f[3]) or not re.fullmatch(r'\d{9}',f[2]):continue
+  detail=f[13].lower()
+  outcome='success' if status=='success' else 't1' if 't.30 t1 timeout' in detail else 'training' if 'training' in detail or 'tcf' in detail else 'failed'
+  try:connect,duration=session_metrics(bounded_tail(H/'log'/('c'+f[2])))
+  except OSError:connect=duration=None
+  c.execute("INSERT OR IGNORE INTO fax_observations VALUES(?,?,?,?,?,?,?,?)",(i,dial,f[3],f[2],outcome,connect,duration,'xferfaxlog'))
+def choose_modem(c,dial,rows):
+ # Prefer alternate modem on a NEW user submission after witnessed T1 failure.
+ # No automatic redial; no global configuration change.
+ last=c.execute("SELECT modem,outcome FROM fax_observations WHERE dial=? ORDER BY rowid DESC LIMIT 1",(dial,)).fetchone()
+ if not last:return 'localhost'
+ available=sorted(set(rows))
+ if last[1]=='t1':
+  other=[m for m in available if m!=last[0]]
+  if other:return other[0]+'@localhost'
+ if last[1]=='success' and last[0] in available:return last[0]+'@localhost'
+ return 'localhost'
 def tick():
  try:rows=snapshot()
  except (OSError,subprocess.SubprocessError,ValueError) as e:
@@ -67,6 +117,7 @@ def tick():
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
   c.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',('worker_heartbeat',str(int(time.time()))))
+  observe(c)
   settings=dict(c.execute('SELECT key,value FROM settings').fetchall())
   if c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatching','unknown')").fetchone():return
   row=c.execute("SELECT id,number,dtmf,answer_wait,owner FROM jobs WHERE direction='out' AND status='queued' AND due<=? ORDER BY created LIMIT 1",(int(time.time()),)).fetchone()
@@ -87,13 +138,16 @@ def tick():
    else:subprocess.run(['tiff2pdf','-o',str(pdf),str(src)],check=True,timeout=90,capture_output=True)
   except (OSError,subprocess.SubprocessError):
    c.execute("UPDATE jobs SET status='failed',detail='Conversion or policy error' WHERE id=?",(i,));return
+  try:idle=re.findall(r'^Modem (ttyIAX\d+) .*Running and idle',client(['faxstat','-h','localhost','-s']),re.M)
+  except (OSError,subprocess.SubprocessError):idle=[]
+  host=choose_modem(c,dial,idle)
   tag='SF'+i
   if any(r[1]==tag for r in rows):
    c.execute("UPDATE jobs SET status='unknown',engine_tag=?,detail='No confirmed result: existing tag' WHERE id=?",(tag,i));return
   c.execute("UPDATE jobs SET status='dispatching',stage='submitting',started=?,attempts=attempts+1,engine_tag=?,dial_number=? WHERE id=?",(int(time.time()),tag,dial,i))
  # Durable intent is committed before the external submission. Never re-submit on timeout/crash.
  try:
-  out=client(['sendfax','-h','localhost','-n','-m','-i',tag,'-t','1','-T','1','-d',dial,str(pdf)])
+  out=client(['sendfax','-h',host,'-n','-m','-i',tag,'-t','1','-T','1','-d',dial,str(pdf)])
   ids=re.findall(r'request id is (\d+)',out,re.I)
   if len(ids)!=1:raise ValueError('Unconfirmed submission')
   with db() as c:c.execute("UPDATE jobs SET engine_id=?,stage=CASE WHEN stage='cancel_requested' THEN stage ELSE 'hylafax_queued' END WHERE id=?",(ids[0],i))
