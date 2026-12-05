@@ -390,3 +390,14 @@ class SmartRouteTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    with patch.object(worker,'SMART_FLAG',Path(d)/'missing'):
     self.assertFalse(worker.smart_ready())
+
+class SmartPanelTests(PanelTests):
+ def test_smart_settings(self):
+  t=self.login()
+  try:
+   r=self.client.post('/smart/settings',data={'csrf':t,'smart_live':'0','smart_speed':'0','smart_modem':'1'},base_url='https://localhost')
+   self.assertEqual(r.status_code,302)
+   with app.db() as c:self.assertEqual(c.execute("SELECT value FROM settings WHERE key='smart_speed'").fetchone()[0],'0')
+   self.assertIn(b'id="smart-engine"',self.client.get('/?tab=settings',base_url='https://localhost').data)
+  finally:
+   with app.db() as c:c.execute("DELETE FROM settings WHERE key IN ('smart_live','smart_speed','smart_modem')")

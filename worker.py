@@ -167,6 +167,8 @@ def tick():
   c.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',('worker_heartbeat',str(int(time.time()))))
   observe(c)
   settings=dict(c.execute('SELECT key,value FROM settings').fetchall())
+  ready=smart_ready() if SMART_FLAG.exists() else False
+  c.executemany('INSERT OR REPLACE INTO settings VALUES(?,?)',[('smart_health','ready' if ready else 'not_ready'),('smart_log_read','1' if os.access(H/'etc/xferfaxlog',os.R_OK) else '0')])
   if c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatching','unknown')").fetchone():return
   row=c.execute("SELECT id,number,dtmf,answer_wait,owner,ring_wait FROM jobs WHERE direction='out' AND status='queued' AND due<=? ORDER BY created LIMIT 1",(int(time.time()),)).fetchone()
   if not row:return
@@ -188,14 +190,14 @@ def tick():
    c.execute("UPDATE jobs SET status='failed',detail='Conversion or policy error' WHERE id=?",(i,));return
   try:idle=re.findall(r'^Modem (ttyIAX\d+) .*Running and idle',client(['faxstat','-h','localhost','-s']),re.M)
   except (OSError,subprocess.SubprocessError):idle=[]
-  host=choose_modem(c,dial,idle)
-  speed,reason=adaptive_plan(c,dial)
+  host=choose_modem(c,dial,idle) if settings.get('smart_modem','1')=='1' else 'localhost'
+  speed,reason=adaptive_plan(c,dial) if settings.get('smart_speed','1')=='1' else (14400,'baseline')
   tag='SF'+i
   if any(r[1]==tag for r in rows):
    c.execute("UPDATE jobs SET status='unknown',engine_tag=?,detail='No confirmed result: existing tag' WHERE id=?",(tag,i));return
   transport=dial
-  if SMART_FLAG.exists():
-   if not smart_ready():
+  if settings.get('smart_live','0')=='1':
+   if not ready:
     c.execute("UPDATE jobs SET status='failed',detail='Conversion or policy error: smart modem context not verified' WHERE id=?",(i,));return
    try:
     ring,scan=route_budget(c,dial,requested_ring,before)
