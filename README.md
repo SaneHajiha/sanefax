@@ -42,3 +42,6 @@ Admin-only web update requests use a fixed root-owned systemd timer helper. It i
 
 ## 0.29
 Admin-only infrastructure check/prepare/disable requests handled by fixed root helper. Specific Persian predispatch diagnosis. Preparation refuses active/queued/unknown jobs or active PBX channels, checks fixed peer identities, backs up custom overrides, reloads IAX only when necessary, verifies prerequisites and grants read-only ACL on transfer log. No generic root commands. Session-log ACL automation and live PBX validation remain outstanding. Disabling restores normal submission without removing the peer context. Existing test environment uses peers 6100/6102 only.
+
+## 0.30 update center
+Stale install request redirects with explanatory flash instead of HTTP 409. Installed and candidate version displayed separately. Live region includes action controls. Root updater reports real phase boundaries from script output; no simulated percentages. VERSION metadata is fetched at the candidate SHA. Existing CI gating retained. Live server update remains to be verified.

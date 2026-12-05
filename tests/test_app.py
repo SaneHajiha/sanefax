@@ -412,3 +412,16 @@ class SmartDiagnosticsTests(PanelTests):
   self.assertEqual(r.status_code,200)
   self.assertIn(b'/smart/action/prepare',r.data)
   self.assertIn(b'/smart/action/diagnose',r.data)
+
+class UpgradePanelTests(PanelTests):
+ def test_stale_install_redirect(self):
+  from unittest.mock import patch
+  t=self.login()
+  with patch.object(app,'upgrade_status',return_value={'state':'checking'}):
+   r=self.client.post('/upgrade/install',data={'csrf':t},base_url='https://localhost')
+   self.assertEqual(r.status_code,303)
+ def test_update_panel(self):
+  self.login()
+  r=self.client.get('/?tab=settings',base_url='https://localhost')
+  self.assertEqual(r.status_code,200)
+  self.assertIn(b'upgrade-steps',r.data)
