@@ -16,7 +16,28 @@ def write(state,message='',latest='',latest_version='',stage=0):
 def take(name):
  try:(BASE/'request'/name).unlink();return True
  except FileNotFoundError:return False
+def allow_session_logs():
+ # Only SaneFax-owned transfer rows, exact UUID/job/commid matching. No broad directory ACL.
+ import stat
+ path=Path('/var/spool/hylafax/etc/xferfaxlog')
+ try:
+  if path.is_symlink() or not path.is_file():return
+  subprocess.run(['/usr/bin/setfacl','-m','u:asterisk:r--',str(path)],check=True,timeout=5)
+  with path.open('rb') as f:
+   f.seek(0,2);size=f.tell();f.seek(max(0,size-262144));lines=f.read(262144).decode('utf-8','replace').splitlines()
+  with sqlite3.connect('file:/var/lib/sanefax/shared/fax.db?mode=ro',uri=True,timeout=2) as c:
+   for line in lines:
+    fields=line.split('\t')
+    if len(fields)<14 or fields[1]!='SEND' or not re.fullmatch(r'\d{9}',fields[2]) or not fields[4].isdigit():continue
+    tag=fields[5].strip('"')
+    if not re.fullmatch(r'SF[a-f0-9]{32}',tag):continue
+    if not c.execute("SELECT 1 FROM jobs WHERE engine_tag=? AND engine_id=? AND status IN ('failed','success','unknown')",(tag,fields[4])).fetchone():continue
+    p=Path('/var/spool/hylafax/log')/('c'+fields[2])
+    if p.is_symlink() or not p.is_file():continue
+    subprocess.run(['/usr/bin/setfacl','-m','u:asterisk:r--',str(p)],check=True,timeout=5)
+ except (OSError,sqlite3.Error,subprocess.SubprocessError) as e:print('Session log access:',type(e).__name__,flush=True)
 def main():
+ allow_session_logs()
  for action in ('disable','prepare','diagnose'):
   if take('smart-'+action):
    subprocess.run(['/usr/bin/python3.11','/usr/local/lib/sanefax/smart-admin.py',action],check=False,timeout=120)

@@ -441,3 +441,16 @@ class ActualIaxRouteTests(unittest.TestCase):
   self.assertTrue(worker.smart_path_ok(run))
  def test_unclaimed_error(self):
   self.assertIn('اشغال واقعی مقصد تایید نشده',app.failure_help('Smart route unclaimed: Busy'))
+
+class FaxTimelineTests(unittest.TestCase):
+ def test_session_events(self):
+  import worker
+  report=worker.parse_session_report(['Dec 05 23:14:13.66: [1]: DIAL 123','Dec 05 23:14:26.29: [1]: --> [7:CONNECT]','Dec 05 23:14:36.29: [1]: MODEM TIMEOUT: receiving HDLC frame data','Dec 05 23:14:43.50: [1]: MODEM TIMEOUT: waiting for v.21 carrier','Dec 05 23:15:12.55: [1]: No answer (T.30 T1 timeout)','Dec 05 23:15:13.93: [1]: SESSION END'])
+  self.assertEqual(report['counts'],{'v21':1,'hdlc':1})
+  self.assertEqual(len(report['events']),6)
+class UpgradeFragmentTests(PanelTests):
+ def test_fragment(self):
+  self.login()
+  r=self.client.get('/upgrade/status-fragment',base_url='https://localhost')
+  self.assertEqual(r.status_code,200)
+  self.assertIn(b'upgrade-steps',r.data)

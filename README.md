@@ -48,3 +48,6 @@ Stale install request redirects with explanatory flash instead of HTTP 409. Inst
 
 ## 0.31
 Reserved token route in from-internal-custom; AGI still requires authenticated modem channel and one-time database token. Actual IAX user default context checked before dispatch; no additional IAX overrides. Ordinary route fallback only before external submission. Unclaimed token failure distinguished from busy. Verify actual dialplan resolution and live fax after upgrade. Existing peer overrides are not automatically removed.
+
+## 0.32
+Independent update fragment polling every two seconds with asynchronous CSRF-protected requests; no full-page refresh needed. During web restart polling waits for reconnect. Fax timeline uses recorded events and bounded matched session log evidence; root helper grants read-only access to matched SaneFax sessions and worker backfills historical observations. No changes to fax negotiation or codecs. Live browser/EL8 validation pending.

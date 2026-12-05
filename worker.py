@@ -83,7 +83,37 @@ def session_metrics(lines):
  def delta(v):
   return round(v-dial,2) if v is not None and dial is not None and 0<=v-dial<=3600 else None
  return delta(connect),delta(end)
+def parse_session_report(lines):
+ events=[];counts={'v21':0,'hdlc':0};first={}
+ def record(key,label,state,detail,stamp):
+  if key not in first:
+   first[key]=len(events);events.append(dict(label=label,state=state,detail=detail,time=stamp))
+ for line in lines:
+  m=re.match(r'^\w{3} \d{2} (\d{2}:\d{2}:\d{2}\.\d+):',line)
+  if not m:continue
+  t=m[1]
+  if ']: DIAL ' in line:record('dial','شماره‌گیری مودم','done','درخواست ATDT',t)
+  elif ']: --> [7:CONNECT]' in line and 'dial' in first:record('connect','CONNECT مودم','done','اتصال مودم؛ نه پاسخ قطعی SIP',t)
+  elif 'TIMEOUT: receiving HDLC frame data' in line:
+   counts['hdlc']+=1;record('hdlc','دریافت HDLC','warn','پایان مهلت دریافت فریم',t)
+  elif 'TIMEOUT: waiting for v.21 carrier' in line:
+   counts['v21']+=1;record('v21','مذاکره V.21','warn','پایان مهلت Carrier',t)
+  elif 'T.30 T1 timeout' in line:record('t1','مذاکره T.30','failed','پایان مهلت T1',t)
+  elif 'SESSION END' in line:record('end','پایان نشست','done','پایان فعالیت مودم',t)
+ for key in counts:
+  if key in first:events[first[key]]['detail']+=' · '+str(counts[key])+' بار'
+ return dict(events=events,counts=counts)
 def observe(c):
+ c.execute('CREATE TABLE IF NOT EXISTS fax_session_reports(job TEXT PRIMARY KEY,data TEXT NOT NULL)')
+ for job,commid in c.execute("SELECT job,commid FROM fax_observations WHERE job NOT IN (SELECT job FROM fax_session_reports)").fetchall():
+  if not re.fullmatch(r'\d{9}',commid):continue
+  try:lines=bounded_tail(H/'log'/('c'+commid))
+  except OSError:continue
+  report=parse_session_report(lines)
+  if not any(e['label']=='پایان نشست' for e in report['events']):continue
+  connect,duration=session_metrics(lines)
+  c.execute('INSERT OR REPLACE INTO fax_session_reports VALUES(?,?)',(job,json.dumps(report,ensure_ascii=False)))
+  c.execute('UPDATE fax_observations SET connect_seconds=?,duration_seconds=? WHERE job=?',(connect,duration,job))
  # Only exact job tag + numeric job ID; no matching by destination or date.
  jobs={r[1]:(r[0],r[2],r[3],r[4]) for r in c.execute("SELECT id,engine_tag,engine_id,dial_number,status FROM jobs WHERE engine_tag!='' AND engine_id!='' AND status IN ('success','failed') AND id NOT IN (SELECT job FROM fax_observations)")}
  if not jobs:return
