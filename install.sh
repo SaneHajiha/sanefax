@@ -201,6 +201,8 @@ systemctl enable --now sanefax-worker
 systemctl is-active sanefax-web sanefax-worker
 echo "[6/6] Services active. Checking local HTTPS..."
 curl --noproxy '*' --retry 5 --retry-connrefused --fail --silent --show-error --cacert /etc/sanefax-tls/cert.pem --resolve SaneFax:9443:127.0.0.1 https://SaneFax:9443/login >/dev/null
+export SANEFAX_REF=$(git -C "$src" rev-parse HEAD)
+bash "$src/upgrade-setup.sh"
 echo "SaneFax experimental installed. URL: https://$(hostname -I | awk '{print $1}'):9443"
 echo "Username: admin | Password: selected during install"
 echo "Firewall unchanged: permit 9443 only from $cidr if required."

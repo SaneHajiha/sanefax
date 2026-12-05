@@ -36,3 +36,6 @@ Disabled by default; existing dial strings stay unchanged. Smart routing require
 
 ## 0.27 web controls
 Admin-only CSRF-protected settings for live route request, adaptive speed and modem. Root readiness remains separate; no web root privileges. Worker publishes readiness and transfer log readability. Live mode default off; if requested without readiness, fails before submission. No T.30 timer control. Existing protected logs may require a least-privilege collector; no automatic ACL widening.
+
+## 0.28
+Admin-only web update requests use a fixed root-owned systemd timer helper. It independently verifies main commit SHA and passing check.yml run, refuses active/queued/unknown jobs, and runs the pinned updater. No arbitrary URL, command or ref accepted from web. This trusts repository maintainers and CI; not signed release verification. First install via CLI. UI saved request and operational status separated, real switches, native fax section removed. Live route still needs manual preparation.

@@ -4,6 +4,8 @@ umask 077
 [[ $EUID == 0 ]] || exit 1
 [[ -d /opt/sanefax/venv && -f /etc/sanefax.env && -f /var/lib/sanefax/shared/fax.db ]] || { echo "Existing installation required"; exit 1; }
 [[ ${SANEFAX_REF:-} =~ ^[0-9a-f]{40}$ ]] || { echo "Set SANEFAX_REF"; exit 1; }
+exec 9>/run/lock/sanefax-update.lock
+flock -n 9 || { echo 'Update already running'; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 git clone -q https://github.com/SaneHajiha/sanefax.git "$tmp/src"
@@ -15,6 +17,7 @@ if ! command -v pdfinfo >/dev/null; then echo 'Warning: pdfinfo unavailable; ins
 # Text PDF requires a real Persian-capable font. Do not silently skip its regression.
 if ! find /usr/share/fonts -type f -name DejaVuSans.ttf -print 2>/dev/null | grep 'DejaVuSans.ttf' >/dev/null; then
  echo 'Missing DejaVu Sans font required for Persian fax text.'
+ [[ ${SANEFAX_NONINTERACTIVE:-0} != 1 ]] || { echo 'Font dependency requires manual installation'; exit 1; }
  read -r -p 'Temporarily use Rocky baseos/appstream/extras to install dejavu-sans-fonts? [y/N]: ' font_ok
  [[ "$font_ok" =~ ^[Yy]$ ]] || { echo 'Install dejavu-sans-fonts from a trusted source and rerun.'; exit 1; }
  dnf --disablerepo='*' --enablerepo=baseos,appstream,extras install -y dejavu-sans-fonts
@@ -25,6 +28,7 @@ backup=/root/sanefax-update-$(date +%Y%m%d-%H%M%S)
 install -d -m 700 "$backup"
 # Refuse to interrupt a dispatch in progress or uncertain state.
 systemctl stop sanefax-worker
+trap 'systemctl start sanefax-worker || true; rm -rf "$tmp"' EXIT
 if find /var/spool/asterisk/outgoing -maxdepth 1 -type f -name '*.call' -exec grep -l '^Context: sanefax-tx$' {} + | grep .; then echo 'Outstanding native SaneFax callfile; quarantine before migration'; exit 1; fi
 python3.11 - <<'PY'
 import sqlite3
@@ -33,6 +37,7 @@ if c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatchi
 PY
 for cmd in sendfax faxstat faxrm; do command -v "$cmd" >/dev/null; done
 runuser -u asterisk -- faxstat -s
+trap 'rm -rf "$tmp"' EXIT
 systemctl stop sanefax-legacy.timer sanefax-legacy.service
 systemctl stop sanefax-worker sanefax-web
 cp -a /opt/sanefax/{app.py,worker.py,legacy.py} "$backup/"
@@ -97,6 +102,7 @@ systemctl start sanefax-legacy.service || journalctl -u sanefax-legacy -n 15 --n
 systemctl start sanefax-worker
 systemctl is-active sanefax-web sanefax-worker
 systemctl enable sanefax-worker
+bash upgrade-setup.sh
 trap - ERR
 echo "Update complete. Backup: $backup"
 echo "Open https://$(hostname -I | awk '{print $1}'):9443"
