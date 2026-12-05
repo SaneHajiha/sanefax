@@ -10,13 +10,20 @@ id asterisk >/dev/null
 for app in SendFAX ReceiveFAX; do asterisk -rx "core show application $app" | grep -q "Synopsis"; done
 asterisk -rx 'fax show capabilities' | grep -qi spandsp
 for p in /opt/sanefax /etc/sanefax.env /etc/asterisk/sanefax.conf /var/lib/sanefax /etc/systemd/system/sanefax-web.service /etc/systemd/system/sanefax-worker.service; do
- [[ ! -e "$p" ]] || { echo "Existing installation: $p"; exit 1; }
+ [[ ! -e "$p" ]] || { echo "Existing or partial installation: $p. Stop and inspect; no files overwritten."; exit 1; }
 done
 command -v ss >/dev/null
 [[ -z "$(ss -H -ltn 'sport = :9443')" ]] || { echo "Port 9443 occupied"; exit 1; }
 read -r -p "Trusted management IPv4 CIDR (example 192.168.0.0/24): " cidr </dev/tty
-read -r -p "Install experimental SaneFax on TEST server? Type YES: " yes </dev/tty
-[[ $yes == YES ]] || exit 1
+echo "Experimental build — test server only."
+while true; do
+ read -r -s -p "Enter new admin password (16+ characters): " password </dev/tty; echo
+ read -r -s -p "Confirm admin password: " confirm </dev/tty; echo
+ if [[ ${#password} -ge 16 && "$password" == "$confirm" ]]; then break; fi
+ echo "Passwords must match and contain at least 16 characters."
+done
+unset confirm
+echo "[1/6] Installing dependencies..."
 dnf install -y python3.11 python3.11-pip ghostscript libtiff-tools git openssl acl
 python3.11 -c 'import ipaddress,sys; assert ipaddress.ip_network(sys.argv[1]).version==4' "$cidr"
 command -v tiff2pdf
@@ -30,18 +37,21 @@ else
  git -C "$tmp/src" checkout --detach "$SANEFAX_REF"
  src="$tmp/src"
 fi
+echo "[2/6] Installing application..."
 install -d -m 755 /opt/sanefax
 install -m 644 "$src"/{app.py,worker.py,requirements.txt} /opt/sanefax/
 python3.11 -m venv /opt/sanefax/venv
 /opt/sanefax/venv/bin/pip install -r /opt/sanefax/requirements.txt
-/opt/sanefax/venv/bin/python - "$cidr" <<'PY'
-import getpass,secrets,sys
+printf "%s" "$password" | /opt/sanefax/venv/bin/python -c '
+import secrets,sys
 from werkzeug.security import generate_password_hash
-p=getpass.getpass("Admin password (16+ characters): ")
-if len(p)<16 or p!=getpass.getpass("Confirm password: "): raise SystemExit("Invalid password")
+p=sys.stdin.read()
+if len(p)<16: raise SystemExit("Invalid password")
 with open("/etc/sanefax.env","x") as f:
  f.write("FAX_SECRET="+secrets.token_hex(32)+"\nFAX_PASSWORD_HASH="+generate_password_hash(p)+"\nFAX_CIDR="+sys.argv[1]+"\n")
-PY
+' "$cidr"
+unset password
+echo "[3/6] Configuring users and storage..."
 getent group sanefax >/dev/null || groupadd --system sanefax
 id sanefax >/dev/null 2>&1 || useradd --system -g sanefax -s /sbin/nologin sanefax
 install -d -o sanefax -g sanefax -m 0700 /var/lib/sanefax /var/lib/sanefax/uploads
@@ -51,13 +61,14 @@ install -d -o sanefax -g sanefax -m 2770 /var/lib/sanefax/shared
 chmod 0711 /var/lib/sanefax
 install -d -o sanefax -g sanefax -m 2770 /var/lib/sanefax/shared/docs
 install -d -o asterisk -g sanefax -m 2770 /var/lib/sanefax/shared/results
-setfacl -m u:asterisk:--x /var/lib/sanefax/shared
+setfacl -m u:asterisk:rwx /var/lib/sanefax/shared /var/lib/sanefax/shared/results /var/lib/sanefax/shared/docs
 # Default ACL ensures SQLite and documents are writable by both service accounts.
-setfacl -m d:u::rwx,d:g::rwx,d:o::--- /var/lib/sanefax/shared /var/lib/sanefax/shared/docs /var/lib/sanefax/shared/results
+setfacl -m d:u::rwx,d:g::rwx,d:o::---,d:u:asterisk:rwx /var/lib/sanefax/shared /var/lib/sanefax/shared/docs /var/lib/sanefax/shared/results
 install -d -o root -g sanefax -m 0750 /etc/sanefax-tls
 openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj '/CN=SaneFax' -keyout /etc/sanefax-tls/key.pem -out /etc/sanefax-tls/cert.pem
 chgrp sanefax /etc/sanefax-tls/key.pem /etc/sanefax-tls/cert.pem
 chmod 0640 /etc/sanefax-tls/{key,cert}.pem
+echo "[4/6] Configuring dialplan..."
 install -m 0644 "$src/sanefax.conf" /etc/asterisk/sanefax.conf
 install -m 0755 "$src/result.py" /var/lib/asterisk/agi-bin/sanefax-result.py
 cp -a /etc/asterisk/extensions_custom.conf "/etc/asterisk/extensions_custom.conf.sanefax-$(date +%s).bak"
@@ -88,12 +99,15 @@ EOF
 done
 asterisk -rx 'dialplan reload'
 asterisk -rx 'dialplan show sanefax-rx' | grep -q ReceiveFAX
+echo "[5/6] Starting services..."
 systemctl daemon-reload
 systemctl enable --now sanefax-web
 systemctl enable --now sanefax-worker
 systemctl is-active sanefax-web sanefax-worker
+echo "[6/6] Services active. Checking local HTTPS..."
+curl --fail --silent --show-error --cacert /etc/sanefax-tls/cert.pem --resolve SaneFax:9443:127.0.0.1 https://SaneFax:9443/login >/dev/null || echo "Local HTTPS probe requires trusted CIDR including localhost or certificate SAN; inspect service logs."
 echo "SaneFax experimental installed. URL: https://$(hostname -I | awk '{print $1}'):9443"
 echo "Username: admin | Password: selected during install"
 echo "Firewall unchanged: permit 9443 only from $cidr if required."
 echo "Inbound custom destination: sanefax-rx,s,1"
-echo "Outbound disabled. See README before enabling."
+echo "Outbound disabled. Configure exact permitted destinations in admin panel."

@@ -15,9 +15,10 @@ def tick():
     if ok:run(['tiff2pdf','-o',str(R/'docs'/(i+'.pdf')),str(D/(i+'.tif'))])
    update(i,('received' if d=='in' else 'success') if ok else 'failed',j['error'][:200],pages);f.unlink()
   except Exception as e:print('result',type(e).__name__,flush=True)
- if not Path('/etc/sanefax-outbound-enabled').is_file():return
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
+  settings=dict(c.execute('SELECT key,value FROM settings').fetchall())
+  if settings.get('enabled')!='yes':return
   c.execute("UPDATE jobs SET status='unknown',detail='No confirmed result' WHERE direction='out' AND status='dispatching' AND created<?",(int(time.time())-3600,))
   if c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatching','unknown')").fetchone():return
   row=c.execute("SELECT id,number FROM jobs WHERE status='queued' ORDER BY created LIMIT 1").fetchone()
@@ -25,8 +26,7 @@ def tick():
   i,n=row;c.execute("UPDATE jobs SET status='dispatching',created=? WHERE id=?",(int(time.time()),i))
  try:
   assert re.fullmatch('[a-f0-9]{32}',i) and re.fullmatch('[0-9]{3,18}',n)
-  allowed=Path('/etc/sanefax-destination-regex').read_text().strip()
-  if not re.fullmatch(allowed,n):update(i,'failed','Destination denied');return
+  if n not in settings.get('destinations','').split():update(i,'failed','Destination denied');return
   src=R/'docs'/i;pdf=R/'docs'/(i+'.pdf');tif=D/(i+'.tif')
   with src.open('rb') as f:magic=f.read(4)
   if magic==b'%PDF':shutil.copyfile(src,pdf)
