@@ -27,12 +27,13 @@ def tick():
   if settings.get('enabled')!='yes':return
   c.execute("UPDATE jobs SET status='unknown',detail='No confirmed result' WHERE direction='out' AND status='dispatching' AND started<?",(int(time.time())-3600,))
   if c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatching','unknown')").fetchone():return
-  row=c.execute("SELECT id,number FROM jobs WHERE status='queued' AND due<=? ORDER BY created LIMIT 1",(int(time.time()),)).fetchone()
+  row=c.execute("SELECT id,number,dtmf,answer_wait,ring_wait,post_wait,max_retries FROM jobs WHERE status='queued' AND due<=? ORDER BY created LIMIT 1",(int(time.time()),)).fetchone()
   if not row:return
-  i,n=row;c.execute("UPDATE jobs SET status='dispatching',started=?,attempts=attempts+1 WHERE id=?",(int(time.time()),i))
+  i,n,digits,before,ring,after,retries=row;c.execute("UPDATE jobs SET status='dispatching',started=?,attempts=attempts+1 WHERE id=?",(int(time.time()),i))
  try:
   assert re.fullmatch('[a-f0-9]{32}',i) and re.fullmatch('[0-9]{3,18}',n)
   if n not in settings.get('destinations','').split():update(i,'failed','Destination denied');return
+  if not re.fullmatch(r'[0-9,*#]{0,40}',digits) or not 0<=before<=60 or not 15<=ring<=180 or not 0<=after<=60 or not 0<=retries<=3:raise ValueError('Invalid fax profile')
   src=R/'docs'/i;pdf=R/'docs'/(i+'.pdf');tif=D/(i+'.tif')
   with src.open('rb') as f:magic=f.read(4)
   if magic==b'%PDF':shutil.copyfile(src,pdf)
@@ -44,7 +45,9 @@ def tick():
   return
  try:
   f=S/'sanefax-stage'/(i+'.call')
-  f.write_text(f'Channel: Local/{n}@from-internal/n\nMaxRetries: 0\nWaitTime: 60\nContext: sanefax-tx\nExtension: s\nPriority: 1\nSetvar: SF_ID={i}\nSetvar: SF_NUMBER={n}\n')
+  # Call-file retry applies to failed call origination, never explicitly requeues SendFAX.
+  dtmf=digits.replace(',','W')
+  f.write_text(f'Channel: Local/{n}@from-internal/n\nMaxRetries: {retries}\nRetryTime: 120\nWaitTime: {ring}\nContext: sanefax-tx\nExtension: s\nPriority: 1\nSetvar: SF_ID={i}\nSetvar: SF_NUMBER={n}\nSetvar: SF_DTMF={dtmf}\nSetvar: SF_BEFORE={before}\nSetvar: SF_AFTER={after}\n')
   os.rename(f,S/'outgoing'/f.name)
  except Exception:update(i,'unknown','Dispatch uncertain')
 if __name__=='__main__':

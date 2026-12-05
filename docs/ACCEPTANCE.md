@@ -13,3 +13,5 @@ Production release BLOCKED until all required gates pass with evidence.
 0.6: read-only Issabel fax.db integration based on observed Issabel 5 schema, dashboard and document management. Live populated database import and fax tests not run. No automatic creation of virtual modems or HylaFAX send implementation.
 
 0.7: compact navigation, review state, advanced filters, bearer-token operator API and limited conversion retries before dispatch. Not a complete commercial release. No IVR automation, direct trunk selection or automatic redial after uncertain delivery. API idempotency and rate limiting remain pending.
+
+0.8: configured IVR DTMF profiles, wait before/after DTMF and ring timeout, call-file originate retries. Live IVR behavior and retries are unverified. No claim of automatic IVR discovery, no automatic retry after SendFAX returns uncertain. Direct trunk selection, full RBAC, HylaFAX dispatch and external notifications remain incomplete.

@@ -18,14 +18,19 @@ import sqlite3
 c=sqlite3.connect('/var/lib/sanefax/shared/fax.db')
 if c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatching','unknown')").fetchone():raise SystemExit('Resolve outstanding fax before upgrade')
 PY
+asterisk -rx 'core show application SendDTMF' | grep -q Synopsis
 systemctl stop sanefax-legacy.timer sanefax-legacy.service
 systemctl stop sanefax-worker sanefax-web
 cp -a /opt/sanefax/{app.py,worker.py,legacy.py} "$backup/"
 cp -a /var/lib/sanefax/shared/fax.db "$backup/"
+cp -a /etc/asterisk/sanefax.conf "$backup/"
 # Restore code and database on failure; no Asterisk or HylaFAX config changes.
-rollback(){ echo "Update failed; restoring previous code and database"; systemctl stop sanefax-web sanefax-worker || true; cp -a "$backup/"{app.py,worker.py,legacy.py} /opt/sanefax/; cp -a "$backup/fax.db" /var/lib/sanefax/shared/; systemctl start sanefax-web sanefax-worker sanefax-legacy.timer || true; }
+rollback(){ echo "Update failed; restoring previous code and database"; systemctl stop sanefax-web sanefax-worker || true; cp -a "$backup/"{app.py,worker.py,legacy.py} /opt/sanefax/; cp -a "$backup/fax.db" /var/lib/sanefax/shared/; cp -a "$backup/sanefax.conf" /etc/asterisk/sanefax.conf; asterisk -rx "dialplan reload" || true; systemctl start sanefax-web sanefax-worker sanefax-legacy.timer || true; }
 trap 'rollback' ERR
 install -m 644 app.py worker.py legacy.py /opt/sanefax/
+install -o asterisk -g asterisk -m 0644 sanefax.conf /etc/asterisk/sanefax.conf
+asterisk -rx 'dialplan reload'
+asterisk -rx 'dialplan show sanefax-tx' | grep -q SendDTMF
 chmod -R a+rX /opt/sanefax/venv
 chown sanefax:sanefax /var/lib/sanefax/shared/fax.db
 chmod 0660 /var/lib/sanefax/shared/fax.db

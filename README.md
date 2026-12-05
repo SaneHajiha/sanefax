@@ -1,2 +1,2 @@
-# SaneFax v0.7 test build
-Three main navigation entries, consolidated fax history, CSS modal, review workflow, advanced search, operator-owned API tokens, limited pre-dial conversion retries. No automatic redial after uncertain delivery. API multipart number/file/delay, bearer token, HTTPS management CIDR. No real fax tests. HylaFAX send, IVR DTMF, trunk selection, full RBAC remain incomplete.
+# SaneFax v0.8 test build
+Compact navigation, fax profiles with IVR digits and comma pauses (one second per comma), post-answer wait and ring timeout, optional call-file originate retries. Actual end-to-end IVR, T.38/G.711 and busy/no-answer behavior must be validated on test PBX. No blind IVR guessing or retry of uncertain document delivery. Direct trunk selection, HylaFAX send, full RBAC and external notifications remain incomplete. Update using pinned SHA during maintenance.

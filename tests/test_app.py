@@ -28,3 +28,12 @@ class PanelTests(unittest.TestCase):
  def test_outbound_requires_allowlist(self):
   t=self.login()
   self.assertEqual(self.client.post('/settings',data=dict(csrf=t,enabled='yes',destinations=''),base_url='https://localhost').status_code,400)
+
+class FaxOptionsTests(unittest.TestCase):
+ def test_valid(self):
+  with app.app.test_request_context('/'):
+   self.assertEqual(app.fax_options({'dtmf':',,,,,,,123','ring_wait':'120'},'admin','02112345678'),(',,,,,,,123',0,120,0))
+ def test_injection(self):
+  from werkzeug.exceptions import BadRequest
+  with app.app.test_request_context('/'):
+   with self.assertRaises(BadRequest):app.fax_options({'dtmf':'1\\nChannel: SIP/test'},'admin','02112345678')
