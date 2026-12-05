@@ -29,7 +29,7 @@ def tick():
   if c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatching','unknown')").fetchone():return
   row=c.execute("SELECT id,number FROM jobs WHERE status='queued' AND due<=? ORDER BY created LIMIT 1",(int(time.time()),)).fetchone()
   if not row:return
-  i,n=row;c.execute("UPDATE jobs SET status='dispatching',started=? WHERE id=?",(int(time.time()),i))
+  i,n=row;c.execute("UPDATE jobs SET status='dispatching',started=?,attempts=attempts+1 WHERE id=?",(int(time.time()),i))
  try:
   assert re.fullmatch('[a-f0-9]{32}',i) and re.fullmatch('[0-9]{3,18}',n)
   if n not in settings.get('destinations','').split():update(i,'failed','Destination denied');return
@@ -38,7 +38,10 @@ def tick():
   if magic==b'%PDF':shutil.copyfile(src,pdf)
   else:run(['tiff2pdf','-o',str(pdf),str(src)])
   run(['gs','-dSAFER','-dBATCH','-dNOPAUSE','-sDEVICE=tiffg3','-r204x196','-sPAPERSIZE=a4','-dFIXEDMEDIA','-dPDFFitPage','-sOutputFile='+str(tif),str(pdf)])
- except Exception:update(i,'failed','Conversion or policy error');return
+ except Exception:
+  with db() as c:
+   c.execute("UPDATE jobs SET status=CASE WHEN attempts<=max_retries THEN 'queued' ELSE 'failed' END,due=?,detail='Conversion or policy error' WHERE id=?",(int(time.time())+120,i))
+  return
  try:
   f=S/'sanefax-stage'/(i+'.call')
   f.write_text(f'Channel: Local/{n}@from-internal/n\nMaxRetries: 0\nWaitTime: 60\nContext: sanefax-tx\nExtension: s\nPriority: 1\nSetvar: SF_ID={i}\nSetvar: SF_NUMBER={n}\n')

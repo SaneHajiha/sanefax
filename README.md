@@ -1,2 +1,2 @@
-# SaneFax v0.6 test build
-New dashboard, real seven-day activity, archive and per-job notes, document view, Issabel SQLite read-only discovery. Existing native send and receive remain. No automatic PBX edits. HylaFAX dispatch, verified transfer-log status, modem provisioning and external notifications remain unfinished. Update on existing v0.5 with pinned SANEFAX_REF.
+# SaneFax v0.7 test build
+Three main navigation entries, consolidated fax history, CSS modal, review workflow, advanced search, operator-owned API tokens, limited pre-dial conversion retries. No automatic redial after uncertain delivery. API multipart number/file/delay, bearer token, HTTPS management CIDR. No real fax tests. HylaFAX send, IVR DTMF, trunk selection, full RBAC remain incomplete.
