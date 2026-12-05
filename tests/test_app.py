@@ -70,3 +70,35 @@ class ExtensionTests(unittest.TestCase):
 class QueueDisplayTests(unittest.TestCase):
  def test_disabled_queue(self):
   self.assertEqual(app.queue_reason({'status':'queued'}, {}, False),'ارسال خروجی غیرفعال است')
+
+class ExportTests(PanelTests):
+ def test_excel(self):
+  from openpyxl import load_workbook
+  self.login()
+  i='a'*32
+  with app.db() as c:
+   c.execute("INSERT OR REPLACE INTO jobs(id,direction,number,status,created,detail,owner,document_pages,pages) VALUES(?,?,?,?,?,?,?,?,?)",(i,'out','02112345678','success',123,'=1+1','admin',3,3))
+  try:
+   r=self.client.get('/report',base_url='https://localhost')
+   self.assertEqual(r.status_code,200)
+   wb=load_workbook(io.BytesIO(r.data))
+   self.assertEqual(wb.sheetnames,['خلاصه','تاریخچه فکس'])
+   ws=wb['تاریخچه فکس'];self.assertTrue(ws.sheet_view.rightToLeft)
+   row=next(row for row in ws.iter_rows(min_row=2) if row[10].value==i)
+   self.assertEqual(row[3].value,'02112345678');self.assertEqual(row[9].data_type,'s');self.assertEqual(row[9].value,'=1+1')
+   self.assertEqual(row[5].value,3)
+   self.assertEqual(self.client.get('/job/'+i,base_url='https://localhost').status_code,200)
+  finally:
+   with app.db() as c:c.execute('DELETE FROM jobs WHERE id=?',(i,))
+
+class WorkerResultTests(unittest.TestCase):
+ def test_update_sql(self):
+  import worker
+  from unittest.mock import patch
+  i='b'*32
+  with app.db() as c:c.execute("INSERT OR REPLACE INTO jobs(id,direction,number,status,created) VALUES(?,?,?,?,?)",(i,'out','123','dispatching',0))
+  try:
+   with patch.object(worker,'db',app.db):worker.update(i,'success','',2)
+   with app.db() as c:self.assertEqual(tuple(c.execute('SELECT status,pages,stage FROM jobs WHERE id=?',(i,)).fetchone()),('success',2,''))
+  finally:
+   with app.db() as c:c.execute('DELETE FROM jobs WHERE id=?',(i,))

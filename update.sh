@@ -11,7 +11,9 @@ git -C "$tmp/src" checkout -q --detach "$SANEFAX_REF"
 cd "$tmp/src"
 # PDF page count is optional if pdfinfo is unavailable; install only the missing package.
 if ! command -v pdfinfo >/dev/null; then dnf install -y poppler-utils; fi
+/opt/sanefax/venv/bin/pip install -r requirements.txt
 /opt/sanefax/venv/bin/python -m py_compile app.py worker.py legacy.py
+/opt/sanefax/venv/bin/python -m unittest discover -s tests -v
 backup=/root/sanefax-update-$(date +%Y%m%d-%H%M%S)
 install -d -m 700 "$backup"
 # Refuse to interrupt a dispatch in progress or uncertain state.

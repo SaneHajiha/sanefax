@@ -4,7 +4,7 @@ R=Path('/var/lib/sanefax/shared'); S=Path('/var/spool/asterisk'); D=S/'sanefax-d
 def db():return sqlite3.connect(R/'fax.db',timeout=15)
 def run(args):subprocess.run(args,check=True,timeout=90,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 def update(i,s,d='',p=0):
- with db() as c:c.execute('UPDATE jobs SET status=?,detail=?,pages=?,stage='' WHERE id=?',(s,d,p,i))
+ with db() as c:c.execute("UPDATE jobs SET status=?,detail=?,pages=?,stage='' WHERE id=?",(s,d,p,i))
 def tick():
  for f in (R/'results').glob('*.json'):
   try:

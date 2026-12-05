@@ -21,3 +21,5 @@ Production release BLOCKED until all required gates pass with evidence.
 0.10: separate destination extension, admin IVR wait, explicit direct override and operator send permission. New tests cover option validation. No real PBX acceptance; full scope still incomplete.
 
 0.11: page metadata, prefix, queue visibility and two pre-dial retry defaults. Existing queued jobs retain original settings; page count for older jobs is not backfilled. Live PBX delivery and precise call-stage monitoring remain pending.
+
+0.12 review: fixed malformed SQL result persistence and fresh installation omission of legacy scanner, added XLSX with safe text cells, regression tests for report and result update. Residual risks: untrusted PDF/TIFF parser shares service identity; callfile missing result may block queue; no durable outbound delivery idempotency; legacy duplicate records possible; install changes not transactionally rolled back; local TLS self-signed; no direct trunk/HylaFAX dispatch, IVR discovery, full RBAC, external notifications or live acceptance. Test server only.

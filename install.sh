@@ -3,13 +3,13 @@ set -Eeuo pipefail
 umask 077
 trap 'echo "Installation failed at line $LINENO; inspect logs before retrying." >&2' ERR
 [[ $EUID == 0 ]] || { echo "Run as root"; exit 1; }
-echo "========== SaneFax installation =========="
+echo "========== SaneFax 0.12 installation =========="
 source /etc/os-release
 [[ ${VERSION_ID%%.*} == 8 ]] || { echo "EL8 required"; exit 1; }
 command -v asterisk >/dev/null
 [[ -t 0 || -r /dev/tty ]] || { echo 'Interactive terminal required'; exit 1; }
 id asterisk >/dev/null
-for app in SendFAX ReceiveFAX; do asterisk -rx "core show application $app" | grep -q "Synopsis"; done
+for app in SendFAX ReceiveFAX SendDTMF; do asterisk -rx "core show application $app" | grep -q "Synopsis"; done
 asterisk -rx 'fax show capabilities' | grep -qi spandsp
 for p in /opt/sanefax /etc/sanefax.env /etc/asterisk/sanefax.conf /var/lib/sanefax /etc/systemd/system/sanefax-web.service /etc/systemd/system/sanefax-worker.service; do
  [[ ! -e "$p" ]] || { echo "Existing or partial installation: $p. Stop and inspect; no files overwritten."; exit 1; }
@@ -36,22 +36,24 @@ command -v tiff2pdf
 command -v curl
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-if [[ -f "$(dirname "$0")/app.py" ]]; then
+if [[ -f "$(dirname "$0")/app.py" && -f "$(dirname "$0")/legacy.py" && -d "$(dirname "$0")/tests" ]]; then
  src=$(cd "$(dirname "$0")" && pwd)
 else
  git clone https://github.com/SaneHajiha/sanefax.git "$tmp/src"
  [[ -n "${SANEFAX_REF:-}" ]] || { echo 'Set SANEFAX_REF to reviewed commit SHA'; exit 1; }
+ [[ "$SANEFAX_REF" =~ ^[0-9a-f]{40}$ ]] || exit 1
  git -C "$tmp/src" checkout --detach "$SANEFAX_REF"
  src="$tmp/src"
 fi
 echo "[2/6] Installing application..."
 install -d -m 755 /opt/sanefax
-install -m 644 "$src"/{app.py,worker.py,requirements.txt} /opt/sanefax/
+install -m 644 "$src"/{app.py,worker.py,legacy.py,requirements.txt} /opt/sanefax/
 install -m 755 "$src/backup.sh" /opt/sanefax/backup.sh
 python3.11 -m venv /opt/sanefax/venv
 /opt/sanefax/venv/bin/pip install -r /opt/sanefax/requirements.txt
 # The installer uses umask 077 for secrets; runtime code must remain readable by service users.
 chmod -R a+rX /opt/sanefax/venv
+(cd "$src"; /opt/sanefax/venv/bin/python -m py_compile app.py worker.py legacy.py result.py; /opt/sanefax/venv/bin/python -m unittest discover -s tests -v)
 printf "%s" "$password" | /opt/sanefax/venv/bin/python -c '
 import secrets,sys
 from werkzeug.security import generate_password_hash
@@ -134,6 +136,30 @@ for attempt in $(seq 1 30); do
  sleep 1
 done
 curl --noproxy '*' --fail --silent --show-error --cacert /etc/sanefax-tls/cert.pem https://127.0.0.1:9443/login >/dev/null || { journalctl -u sanefax-web -n 40 --no-pager; exit 1; }
+cat > /etc/systemd/system/sanefax-legacy.service <<'UNIT'
+[Unit]
+Description=SaneFax legacy archive scan
+[Service]
+Type=oneshot
+User=asterisk
+SupplementaryGroups=sanefax
+UMask=0007
+NoNewPrivileges=true
+PrivateTmp=true
+ExecStart=/opt/sanefax/venv/bin/python /opt/sanefax/legacy.py
+UNIT
+cat > /etc/systemd/system/sanefax-legacy.timer <<'UNIT'
+[Unit]
+Description=Periodic SaneFax legacy scan
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now sanefax-legacy.timer
+systemctl start sanefax-legacy.service || journalctl -u sanefax-legacy -n 15 --no-pager
 systemctl enable --now sanefax-worker
 systemctl is-active sanefax-web sanefax-worker
 echo "[6/6] Services active. Checking local HTTPS..."

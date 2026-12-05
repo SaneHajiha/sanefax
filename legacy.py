@@ -46,7 +46,8 @@ def sync():
  inventory=[]
  for root in (Path('/etc/iaxmodem'),S/'etc'):
   if root.is_dir():
-   inventory.extend(p.name for p in root.iterdir() if p.is_file() and (root.name=='iaxmodem' or p.name.startswith('config.')))
+   try:inventory.extend(p.name for p in root.iterdir() if p.is_file() and (root.name=='iaxmodem' or p.name.startswith('config.')))
+   except OSError:pass
  count,errors,line_count=issabel(c)
  # Legacy receipts: stable file identity; do not infer caller or success from filename.
  for root in (S/'recvq',S/'recv'):
