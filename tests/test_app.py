@@ -192,3 +192,25 @@ class NavigationBaleTests(PanelTests):
    conn.return_value.getresponse.return_value=response
    self.assertTrue(bale.deliver({'bale_token':'123456:abcdefghijklmnop','bale_chat':'123'},'test'))
    self.assertIn('/sendMessage',conn.return_value.request.call_args.args[1])
+
+class UploadCompatibilityTests(PanelTests):
+ def test_real_pdf_upload(self):
+  from pypdf import PdfWriter
+  b=io.BytesIO();w=PdfWriter();w.add_blank_page(width=595,height=842);w.write(b)
+  t=self.login()
+  for data in (b.getvalue(),b'\n'+b.getvalue()):
+   r=self.client.post('/send',data={'csrf':t,'number':'555123456','file':(io.BytesIO(data),'document.pdf')},base_url='https://localhost')
+   self.assertEqual(r.headers.get('Location'),'/?tab=queue')
+  with app.db() as c:
+   rows=c.execute("SELECT id,document_pages FROM jobs WHERE number='555123456'").fetchall()
+   self.assertEqual(len(rows),2)
+   for i,pages in rows:
+    self.assertEqual(pages,1)
+    (Path(tmp.name)/'docs'/i).unlink(missing_ok=True)
+   c.execute("DELETE FROM jobs WHERE number='555123456'")
+ def test_workspace_cards(self):
+  self.login()
+  for tab in ('dashboard','inbox','sent','queue','failed','archive','trash','settings','account','notices'):
+   r=self.client.get('/?tab='+tab,base_url='https://localhost')
+   self.assertEqual(r.status_code,200)
+   self.assertIn(b'class="hero',r.data)

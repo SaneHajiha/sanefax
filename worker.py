@@ -42,8 +42,8 @@ def tick():
   with db() as c:c.execute('UPDATE jobs SET dial_number=? WHERE id=?',(dial,i))
   if not re.fullmatch(r'[0-9,*#]{0,40}',digits) or not 0<=before<=60 or not 15<=ring<=180 or not 0<=after<=60 or not 0<=retries<=3:raise ValueError('Invalid fax profile')
   src=R/'docs'/i;pdf=R/'docs'/(i+'.pdf');tif=D/(i+'.tif')
-  with src.open('rb') as f:magic=f.read(4)
-  if magic==b'%PDF':shutil.copyfile(src,pdf)
+  with src.open('rb') as f:magic=f.read(1024)
+  if re.search(rb'%PDF-[0-9]\.[0-9]',magic):shutil.copyfile(src,pdf)
   else:run(['tiff2pdf','-o',str(pdf),str(src)])
   run(['gs','-dSAFER','-dBATCH','-dNOPAUSE','-sDEVICE=tiffg3','-r204x196','-sPAPERSIZE=a4','-dFIXEDMEDIA','-dPDFFitPage','-sOutputFile='+str(tif),str(pdf)])
  except Exception:
