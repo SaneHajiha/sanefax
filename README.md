@@ -20,3 +20,5 @@ Fresh installation on Issabel 5 / EL8 with Asterisk fax capabilities. Persian RT
 0.19: discover DejaVu Sans in system font directories; explicit font prerequisite before tests, display programmed IVR route and active/unknown queue count, Persian diagnostic hints. Does not infer real DTMF delivery or resolve outstanding callfiles. Existing active-job upgrade guard remains.
 
 0.21 experimental: bounded ToneScan before configured IVR digit and after digit, direct SendFAX for direct destinations, learn observed IVR wait from successful delivery, stage/hangup AGI, callfile archive, scoped cancellation requests. Unknown result never auto-retried. Old active jobs lack exact identifier. Live PBX testing pending. Explicit post-wait override not yet honored by smart mode; no AI digit discovery.
+
+0.22: authenticated same-origin five-second polling updates only live regions (counts, filtered list, document state, viewing history, technical detail). Pauses while hidden, modal open, input/action focused or action menu open. Network error backoff and visible connection indicator. CSP allows same-origin script/connect only. No actual browser automation validation yet.

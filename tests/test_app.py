@@ -282,3 +282,32 @@ class CancellationTests(PanelTests):
    with app.db() as c:self.assertEqual(tuple(c.execute('SELECT status,stage FROM jobs WHERE id=?',(i,)).fetchone()),('dispatching','cancel_requested'))
   finally:
    with app.db() as c:c.execute('DELETE FROM jobs WHERE id=?',(i,))
+
+class LiveStatusTests(PanelTests):
+ def test_live_asset_auth_and_csp(self):
+  r=self.client.get('/assets/live.js',base_url='https://localhost')
+  self.assertEqual(r.status_code,302)
+  self.login()
+  r=self.client.get('/assets/live.js',base_url='https://localhost')
+  self.assertEqual(r.status_code,200)
+  self.assertIn(b'fetch(url',r.data)
+  self.assertIn("script-src 'self'",r.headers['Content-Security-Policy'])
+ def test_queue_live_regions(self):
+  self.login()
+  for url in ('/?tab=queue','/?tab=queue&_live=1&q=123'):
+   r=self.client.get(url,base_url='https://localhost')
+   self.assertEqual(r.status_code,200)
+   self.assertIn(b'data-live-region="metrics"',r.data)
+   self.assertIn(b'data-live-region="table"',r.data)
+   self.assertIn(b'/assets/live.js',r.data)
+ def test_detail_live_keeps_note_outside_region(self):
+  self.login();i='a'*32
+  with app.db() as c:c.execute("INSERT OR REPLACE INTO jobs(id,direction,number,status,created,owner) VALUES(?,?,?,?,?,?)",(i,'out','123','queued',123,'admin'))
+  try:
+   r=self.client.get('/job/'+i+'?_live=1',base_url='https://localhost')
+   self.assertEqual(r.status_code,200)
+   self.assertIn(b'data-live-region="document"',r.data)
+   self.assertIn(b'data-live-region="technical"',r.data)
+   self.assertIn(b'name="note"',r.data)
+  finally:
+   with app.db() as c:c.execute('DELETE FROM jobs WHERE id=?',(i,))
