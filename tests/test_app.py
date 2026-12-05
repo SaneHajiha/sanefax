@@ -492,3 +492,25 @@ class BulkJobsTests(PanelTests):
     with app.db() as c:self.assertEqual(c.execute('SELECT hidden FROM jobs WHERE id=?',(i,)).fetchone()[0],hidden)
   finally:
    with app.db() as c:c.execute('DELETE FROM jobs WHERE id IN (?,?)',(i,j))
+
+class SharedMailboxTests(PanelTests):
+ def test_box_membership_and_revocation(self):
+  from werkzeug.security import generate_password_hash
+  i='d'*32
+  with app.db() as c:
+   c.execute("INSERT OR REPLACE INTO users VALUES('boxoperator',?,'operator')",(generate_password_hash('box-test'),))
+   c.execute("INSERT OR REPLACE INTO mailboxes VALUES('6199','test','admin')")
+   c.execute("INSERT OR REPLACE INTO jobs(id,direction,number,status,created,owner,did) VALUES(?,?,?,?,?,?,?)",(i,'in','123','received',123,'admin','6199'))
+  try:
+   with self.client.session_transaction(base_url='https://localhost') as sess:sess.update(user='boxoperator',role='operator',csrf='token')
+   self.assertEqual(self.client.get('/job/'+i,base_url='https://localhost').status_code,404)
+   with app.db() as c:c.execute("INSERT INTO mailbox_members VALUES('6199','boxoperator')")
+   self.assertEqual(self.client.get('/job/'+i,base_url='https://localhost').status_code,200)
+   with app.db() as c:c.execute("DELETE FROM mailbox_members WHERE did='6199'")
+   self.assertEqual(self.client.get('/job/'+i,base_url='https://localhost').status_code,404)
+  finally:
+   with app.db() as c:
+    c.execute("DELETE FROM mailbox_members WHERE did='6199'")
+    c.execute("DELETE FROM mailboxes WHERE did='6199'")
+    c.execute("DELETE FROM jobs WHERE id=?",(i,))
+    c.execute("DELETE FROM users WHERE name='boxoperator'")

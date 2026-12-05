@@ -60,3 +60,6 @@ Explicit configured IVR route is authoritative: validated stored pre/post waits 
 
 ## 0.35
 Bulk select all visible eligible documents or selected rows; transactional scoped trash/restore, no physical destruction or active-job deletion. Selection survives by pausing list replacement. Unified protocol evidence cards, merged timestamp timeline, collapsed raw route events. Explicit HylaFAX trace parser for T.30 frame labels, logged tones and negotiated speed/ECM; unknown evidence remains unknown. Historical session reports reprocessed. No RTP measurement, waveform decoder, or live two-direction media capture yet; those require separately validated collection. CSS refinements across existing screens; live browser review pending.
+
+## 0.36
+Discover virtual fax extension IDs from Issabel fax table and match incoming fax_destiny_id to extension. Existing historical receipts backfilled on sync. Admin-only default, shared membership, scoped list/detail/download/report/API, incoming box filter, admin editable public number and label. Read-only static IVR/ext-did candidate listing; dynamic routes not automatically assigned. Members can perform ordinary document operations including reversible trash; fine-grained permissions and per-unit Bale notifications not yet implemented. No external automatic IVR exploration or independent waveform/RTP decoding in this release.
