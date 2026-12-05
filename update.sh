@@ -9,6 +9,8 @@ trap 'rm -rf "$tmp"' EXIT
 git clone -q https://github.com/SaneHajiha/sanefax.git "$tmp/src"
 git -C "$tmp/src" checkout -q --detach "$SANEFAX_REF"
 cd "$tmp/src"
+# PDF page count is optional if pdfinfo is unavailable; install only the missing package.
+if ! command -v pdfinfo >/dev/null; then dnf install -y poppler-utils; fi
 /opt/sanefax/venv/bin/python -m py_compile app.py worker.py legacy.py
 backup=/root/sanefax-update-$(date +%Y%m%d-%H%M%S)
 install -d -m 700 "$backup"

@@ -1,2 +1,2 @@
-# SaneFax v0.10 test build
-Optional destination extension in composer, configurable IVR wait, direct route override, server-side send permission for operators and API retry defaults. Existing contacts remain hidden. Automatic uncertain-delivery redial remains disabled. Direct trunk selection, HylaFAX dispatch, automatic IVR discovery, full RBAC, notifications and PBX acceptance remain outstanding.
+# SaneFax v0.11 test build
+Unified history without source filter, separate document and transferred page counts, administrator outbound prefix, queue blocker explanations, worker heartbeat and dispatch stage, default two pre-dial processing retries for new jobs. Existing configured values are preserved. No automatic redial after uncertain delivery. PDF metadata requires pdfinfo. Live PBX testing pending.

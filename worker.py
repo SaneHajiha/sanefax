@@ -4,7 +4,7 @@ R=Path('/var/lib/sanefax/shared'); S=Path('/var/spool/asterisk'); D=S/'sanefax-d
 def db():return sqlite3.connect(R/'fax.db',timeout=15)
 def run(args):subprocess.run(args,check=True,timeout=90,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 def update(i,s,d='',p=0):
- with db() as c:c.execute('UPDATE jobs SET status=?,detail=?,pages=? WHERE id=?',(s,d,p,i))
+ with db() as c:c.execute('UPDATE jobs SET status=?,detail=?,pages=?,stage='' WHERE id=?',(s,d,p,i))
 def tick():
  for f in (R/'results').glob('*.json'):
   try:
@@ -23,6 +23,7 @@ def tick():
   except Exception as e:print('result',type(e).__name__,flush=True)
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
+  c.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',('worker_heartbeat',str(int(time.time()))))
   settings=dict(c.execute('SELECT key,value FROM settings').fetchall())
   if settings.get('enabled')!='yes':return
   c.execute("UPDATE jobs SET status='unknown',detail='No confirmed result' WHERE direction='out' AND status='dispatching' AND started<?",(int(time.time())-3600,))
@@ -33,10 +34,14 @@ def tick():
   policy=c.execute('SELECT can_send FROM user_policy WHERE owner=?',(owner,)).fetchone()
   if policy and not policy[0]:
    c.execute("UPDATE jobs SET status='failed',detail='Destination denied: user send disabled' WHERE id=?",(i,));return
-  c.execute("UPDATE jobs SET status='dispatching',started=?,attempts=attempts+1 WHERE id=?",(int(time.time()),i))
+  c.execute("UPDATE jobs SET status='dispatching',stage='converting',started=?,attempts=attempts+1 WHERE id=?",(int(time.time()),i))
  try:
   assert re.fullmatch('[a-f0-9]{32}',i) and re.fullmatch('[0-9]{3,18}',n)
   if n not in settings.get('destinations','').split():update(i,'failed','Destination denied');return
+  prefix=settings.get('dial_prefix','')
+  if not re.fullmatch(r'[0-9]{0,8}',prefix):raise ValueError('Invalid dial prefix')
+  dial=prefix+n
+  with db() as c:c.execute('UPDATE jobs SET dial_number=? WHERE id=?',(dial,i))
   if not re.fullmatch(r'[0-9,*#]{0,40}',digits) or not 0<=before<=60 or not 15<=ring<=180 or not 0<=after<=60 or not 0<=retries<=3:raise ValueError('Invalid fax profile')
   src=R/'docs'/i;pdf=R/'docs'/(i+'.pdf');tif=D/(i+'.tif')
   with src.open('rb') as f:magic=f.read(4)
@@ -45,13 +50,14 @@ def tick():
   run(['gs','-dSAFER','-dBATCH','-dNOPAUSE','-sDEVICE=tiffg3','-r204x196','-sPAPERSIZE=a4','-dFIXEDMEDIA','-dPDFFitPage','-sOutputFile='+str(tif),str(pdf)])
  except Exception:
   with db() as c:
-   c.execute("UPDATE jobs SET status=CASE WHEN attempts<=max_retries THEN 'queued' ELSE 'failed' END,due=?,detail='Conversion or policy error' WHERE id=?",(int(time.time())+120,i))
+   c.execute("UPDATE jobs SET stage='',status=CASE WHEN attempts<=max_retries THEN 'queued' ELSE 'failed' END,due=?,detail='Conversion or policy error' WHERE id=?",(int(time.time())+120,i))
   return
  try:
   f=S/'sanefax-stage'/(i+'.call')
   # Call-file retry applies to failed call origination, never explicitly requeues SendFAX.
   dtmf=digits.replace(',','W')
-  f.write_text(f'Channel: Local/{n}@from-internal/n\nMaxRetries: 0\nRetryTime: 120\nWaitTime: {ring}\nContext: sanefax-tx\nExtension: s\nPriority: 1\nSetvar: SF_ID={i}\nSetvar: SF_NUMBER={n}\nSetvar: SF_DTMF={dtmf}\nSetvar: SF_BEFORE={before}\nSetvar: SF_AFTER={after}\n')
+  f.write_text(f'Channel: Local/{dial}@from-internal/n\nMaxRetries: 0\nRetryTime: 120\nWaitTime: {ring}\nContext: sanefax-tx\nExtension: s\nPriority: 1\nSetvar: SF_ID={i}\nSetvar: SF_NUMBER={n}\nSetvar: SF_DTMF={dtmf}\nSetvar: SF_BEFORE={before}\nSetvar: SF_AFTER={after}\n')
+  with db() as c:c.execute("UPDATE jobs SET stage='dialing' WHERE id=?",(i,))
   os.rename(f,S/'outgoing'/f.name)
  except Exception:update(i,'unknown','Dispatch uncertain')
 if __name__=='__main__':

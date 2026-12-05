@@ -27,7 +27,7 @@ done
 unset confirm
 echo "[1/6] Installing dependencies..."
 missing=()
-for pkg in python3.11 python3.11-pip ghostscript libtiff-tools git openssl acl; do
+for pkg in python3.11 python3.11-pip ghostscript libtiff-tools poppler-utils git openssl acl; do
  rpm -q "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
 done
 if ((${#missing[@]})); then dnf install -y "${missing[@]}"; fi

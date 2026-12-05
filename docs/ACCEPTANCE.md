@@ -19,3 +19,5 @@ Production release BLOCKED until all required gates pass with evidence.
 0.9: remove contacts navigation and routes without deleting previous data; new composer and administrator defaults. Originate retries disabled because early answer and duplicate-delivery behavior have not been verified. Tests for defaults and navigation added. Production gate remains blocked by live PBX tests, direct trunk and HylaFAX dispatch, IVR discovery, external notifications and parser isolation.
 
 0.10: separate destination extension, admin IVR wait, explicit direct override and operator send permission. New tests cover option validation. No real PBX acceptance; full scope still incomplete.
+
+0.11: page metadata, prefix, queue visibility and two pre-dial retry defaults. Existing queued jobs retain original settings; page count for older jobs is not backfilled. Live PBX delivery and precise call-stage monitoring remain pending.

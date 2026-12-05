@@ -66,3 +66,7 @@ class ExtensionTests(unittest.TestCase):
   from werkzeug.exceptions import BadRequest
   with app.app.test_request_context('/'):
    with self.assertRaises(BadRequest):app.fax_options({'destination_extension':'123','dtmf':'4'},'admin','02187654321')
+
+class QueueDisplayTests(unittest.TestCase):
+ def test_disabled_queue(self):
+  self.assertEqual(app.queue_reason({'status':'queued'}, {}, False),'ارسال خروجی غیرفعال است')
