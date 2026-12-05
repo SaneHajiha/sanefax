@@ -35,7 +35,7 @@ class PanelTests(unittest.TestCase):
 class FaxOptionsTests(unittest.TestCase):
  def test_valid(self):
   with app.app.test_request_context('/'):
-   self.assertEqual(app.fax_options({'dtmf':',,,,,,,123','ring_wait':'120'},'admin','02112345678'),(',,,,,,,123',0,120,0))
+   self.assertEqual(app.fax_options({'dtmf':',,,,,,,123','ring_wait':'120'},'admin','02112345678'),(',,,,,,,123',0,120,4))
  def test_injection(self):
   from werkzeug.exceptions import BadRequest
   with app.app.test_request_context('/'):
@@ -61,7 +61,7 @@ class DefaultsTests(PanelTests):
 class ExtensionTests(unittest.TestCase):
  def test_extension(self):
   with app.app.test_request_context('/'):
-   self.assertEqual(app.fax_options({'destination_extension':'۱۲۳'},'admin','02187654321'),('123',7,90,0))
+   self.assertEqual(app.fax_options({'destination_extension':'۱۲۳'},'admin','02187654321'),('123',2,90,4))
  def test_direct(self):
   with app.app.test_request_context('/'):
    self.assertEqual(app.fax_options({'route_mode':'direct'},'admin','02187654321')[0],'')
@@ -271,3 +271,12 @@ class QueueRouteTests(PanelTests):
   self.assertIn('پاسخ نداده',app.failure_help('No answer'))
   self.assertIn('سیگنال فکس',app.failure_help('No carrier'))
   self.assertIn('تایید نشده',app.failure_help('No confirmed result'))
+
+class SmartRouteTests(unittest.TestCase):
+ def test_learned_route(self):
+  with app.db() as c:c.execute("INSERT OR REPLACE INTO smart_routes VALUES('777888999','8','9',1,5)");c.execute("INSERT OR REPLACE INTO settings VALUES('dial_prefix','9')")
+  try:
+   with app.app.test_request_context('/'):
+    self.assertEqual(app.fax_options({'destination_extension':'8'},'admin','777888999'),('8',1,90,5))
+  finally:
+   with app.db() as c:c.execute("DELETE FROM smart_routes WHERE number='777888999'")

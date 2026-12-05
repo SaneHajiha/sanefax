@@ -38,10 +38,12 @@ if [[ -f /opt/sanefax/bale.py ]]; then cp -a /opt/sanefax/bale.py "$backup/"; fi
 cp -a /etc/systemd/system/sanefax-legacy.service "$backup/"
 cp -a /var/lib/sanefax/shared/fax.db "$backup/"
 cp -a /etc/asterisk/sanefax.conf "$backup/"
+cp -a /var/lib/asterisk/agi-bin/sanefax-result.py "$backup/"
 # Restore code and database on failure; no Asterisk or HylaFAX config changes.
-rollback(){ echo "Update failed; restoring previous code and database"; systemctl stop sanefax-web sanefax-worker sanefax-legacy.timer sanefax-legacy.service || true; cp -a "$backup/"{app.py,worker.py,legacy.py} /opt/sanefax/; if [[ -f "$backup/bale.py" ]]; then cp -a "$backup/bale.py" /opt/sanefax/; else rm -f /opt/sanefax/bale.py; fi; cp -a "$backup/sanefax-legacy.service" /etc/systemd/system/; systemctl daemon-reload; cp -a "$backup/fax.db" /var/lib/sanefax/shared/; cp -a "$backup/sanefax.conf" /etc/asterisk/sanefax.conf; asterisk -rx "dialplan reload" || true; systemctl start sanefax-web sanefax-worker sanefax-legacy.timer || true; for attempt in $(seq 1 20); do if curl --noproxy '*' -ksf https://127.0.0.1:9443/login >/dev/null; then echo 'Rollback HTTPS health check passed'; return 0; fi; sleep 1; done; journalctl -u sanefax-web -n 40 --no-pager; return 1; }
+rollback(){ echo "Update failed; restoring previous code and database"; systemctl stop sanefax-web sanefax-worker sanefax-legacy.timer sanefax-legacy.service || true; cp -a "$backup/"{app.py,worker.py,legacy.py} /opt/sanefax/; if [[ -f "$backup/bale.py" ]]; then cp -a "$backup/bale.py" /opt/sanefax/; else rm -f /opt/sanefax/bale.py; fi; cp -a "$backup/sanefax-legacy.service" /etc/systemd/system/; systemctl daemon-reload; cp -a "$backup/fax.db" /var/lib/sanefax/shared/; cp -a "$backup/sanefax.conf" /etc/asterisk/sanefax.conf; cp -a "$backup/sanefax-result.py" /var/lib/asterisk/agi-bin/sanefax-result.py; asterisk -rx "dialplan reload" || true; systemctl start sanefax-web sanefax-worker sanefax-legacy.timer || true; for attempt in $(seq 1 20); do if curl --noproxy '*' -ksf https://127.0.0.1:9443/login >/dev/null; then echo 'Rollback HTTPS health check passed'; return 0; fi; sleep 1; done; journalctl -u sanefax-web -n 40 --no-pager; return 1; }
 trap 'rc=$?; echo "Update failed at line $LINENO (exit $rc): $BASH_COMMAND" >&2; trap - ERR; rollback; exit "$rc"' ERR
 install -m 644 app.py worker.py legacy.py bale.py /opt/sanefax/
+install -o asterisk -g asterisk -m 0755 result.py /var/lib/asterisk/agi-bin/sanefax-result.py
 install -o asterisk -g asterisk -m 0644 sanefax.conf /etc/asterisk/sanefax.conf
 asterisk -rx 'dialplan reload'
 dialplan=$(asterisk -rx 'dialplan show sanefax-tx')

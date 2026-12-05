@@ -7,9 +7,17 @@ while True:
 if len(sys.argv) in (7,8):
  i,d,n,s,p,e=sys.argv[1:7]
  did=sys.argv[7] if len(sys.argv)==8 else ''
- if re.fullmatch('[a-f0-9]{32}',i) and d in ('in','out'):
+ if re.fullmatch('[a-f0-9]{32}',i) and d in ('in','out','stage','fallback'):
   root=Path('/var/lib/sanefax/shared/results')
   os.umask(0o007)
+  if d=='stage':
+   if s in ('answered','ivr','fax'):
+    tmp=root/(i+'.stage.tmp');tmp.write_text(s);os.replace(tmp,root/(i+'.stage'))
+   sys.exit(0)
+  if d=='fallback':
+   # Never overwrite a confirmed result, nor claim delivery from hangup alone.
+   if (root/(i+'.json')).exists():sys.exit(0)
+   d='out';s='UNCONFIRMED';p=p if p.isdigit() else '0';e='No confirmed result: hangup'
   tmp=root/(i+'.tmp')
   tmp.write_text(json.dumps(dict(id=i,direction=d,number=n,status=s,pages=p,error=e,did=did)))
   os.replace(tmp,root/(i+'.json'))
