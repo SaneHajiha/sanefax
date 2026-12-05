@@ -16,7 +16,7 @@ def tick():
      box=c.execute('SELECT owner FROM mailboxes WHERE did=?',(did,)).fetchone()
      c.execute("INSERT OR IGNORE INTO jobs(id,direction,number,status,created,did,owner) VALUES(?,?,?,?,?,?,?)",(i,d,j['number'],'unknown',int(time.time()),did,box[0] if box else 'admin'))
     if ok:run(['tiff2pdf','-o',str(R/'docs'/(i+'.pdf')),str(D/(i+'.tif'))])
-   update(i,('received' if d=='in' else 'success') if ok else 'failed',j['error'][:200],pages)
+   update(i,('received' if d=='in' else 'success') if ok else ('unknown' if d=='out' and pages>0 else 'failed'),j['error'][:200],pages)
    if ok and d=='in':
     with db() as c:c.execute('INSERT OR IGNORE INTO notifications(owner,job,created) SELECT owner,id,? FROM jobs WHERE id=?',(int(time.time()),i))
    f.unlink()
@@ -47,7 +47,7 @@ def tick():
   f=S/'sanefax-stage'/(i+'.call')
   # Call-file retry applies to failed call origination, never explicitly requeues SendFAX.
   dtmf=digits.replace(',','W')
-  f.write_text(f'Channel: Local/{n}@from-internal/n\nMaxRetries: {retries}\nRetryTime: 120\nWaitTime: {ring}\nContext: sanefax-tx\nExtension: s\nPriority: 1\nSetvar: SF_ID={i}\nSetvar: SF_NUMBER={n}\nSetvar: SF_DTMF={dtmf}\nSetvar: SF_BEFORE={before}\nSetvar: SF_AFTER={after}\n')
+  f.write_text(f'Channel: Local/{n}@from-internal/n\nMaxRetries: 0\nRetryTime: 120\nWaitTime: {ring}\nContext: sanefax-tx\nExtension: s\nPriority: 1\nSetvar: SF_ID={i}\nSetvar: SF_NUMBER={n}\nSetvar: SF_DTMF={dtmf}\nSetvar: SF_BEFORE={before}\nSetvar: SF_AFTER={after}\n')
   os.rename(f,S/'outgoing'/f.name)
  except Exception:update(i,'unknown','Dispatch uncertain')
 if __name__=='__main__':
@@ -55,5 +55,5 @@ if __name__=='__main__':
   fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
   while True:
    try:tick()
-   except Exception as e:print(type(e).__name__,flush=True)
+   except Exception as e:print(type(e).__name__,str(e),flush=True)
    time.sleep(3)

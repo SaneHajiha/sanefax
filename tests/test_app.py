@@ -37,3 +37,20 @@ class FaxOptionsTests(unittest.TestCase):
   from werkzeug.exceptions import BadRequest
   with app.app.test_request_context('/'):
    with self.assertRaises(BadRequest):app.fax_options({'dtmf':'1\\nChannel: SIP/test'},'admin','02112345678')
+
+class DefaultsTests(PanelTests):
+ def test_defaults_saved(self):
+  t=self.login()
+  try:
+   r=self.client.post('/defaults',data=dict(csrf=t,answer_wait=4,ring_wait=120,post_wait=2,retries=1,delay=5),base_url='https://localhost')
+   self.assertEqual(r.status_code,302)
+   self.assertEqual(app.send_defaults()['ring_wait'],120)
+   with app.app.test_request_context('/'):
+    self.assertEqual(app.fax_options({},'admin','02199999999'),('',4,120,2))
+   self.assertEqual(self.client.get('/?tab=settings',base_url='https://localhost').status_code,200)
+  finally:
+   with app.db() as c:c.execute("DELETE FROM settings WHERE key LIKE 'default_%'")
+ def test_no_contact_menu(self):
+  self.login()
+  r=self.client.get('/',base_url='https://localhost')
+  self.assertNotIn(b'href="/?tab=contacts"',r.data)
