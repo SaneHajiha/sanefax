@@ -66,3 +66,5 @@ Discover virtual fax extension IDs from Issabel fax table and match incoming fax
 
 ## 0.37
 Event-triggered updater using systemd.path fixed request markers, timer retained for maintenance. Explicit requests prioritized. Immediate client feedback, separate POST/poll locks, half-second status polling, no ignored click during status fetch. Server blocks duplicate running/pending requests and refuses install if checked candidate changed. No privilege elevation in browser. Web restart temporarily interrupts status fetch; actual deployment testing required.
+
+0.37.1: Correct Python quoting of protocol report migration filter using SQL parameter binding.

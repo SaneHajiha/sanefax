@@ -123,7 +123,7 @@ def parse_session_report(lines):
  return dict(version=2,events=events,counts=counts,protocol=protocol,negotiated=negotiated)
 def observe(c):
  c.execute('CREATE TABLE IF NOT EXISTS fax_session_reports(job TEXT PRIMARY KEY,data TEXT NOT NULL)')
- for job,commid in c.execute("SELECT job,commid FROM fax_observations WHERE job NOT IN (SELECT job FROM fax_session_reports WHERE data LIKE '%"version": 2%')").fetchall():
+ for job,commid in c.execute("SELECT job,commid FROM fax_observations WHERE job NOT IN (SELECT job FROM fax_session_reports WHERE data LIKE ?)",('%"version": 2%',)).fetchall():
   if not re.fullmatch(r'\d{9}',commid):continue
   try:lines=bounded_tail(H/'log'/('c'+commid))
   except OSError:continue
