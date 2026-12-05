@@ -6,6 +6,7 @@ trap 'echo "Installation failed at line $LINENO; inspect logs before retrying." 
 source /etc/os-release
 [[ ${VERSION_ID%%.*} == 8 ]] || { echo "EL8 required"; exit 1; }
 command -v asterisk >/dev/null
+[[ -t 0 || -r /dev/tty ]] || { echo 'Interactive terminal required'; exit 1; }
 id asterisk >/dev/null
 for app in SendFAX ReceiveFAX; do asterisk -rx "core show application $app" | grep -q "Synopsis"; done
 asterisk -rx 'fax show capabilities' | grep -qi spandsp
@@ -65,12 +66,14 @@ setfacl -m u:asterisk:rwx /var/lib/sanefax/shared /var/lib/sanefax/shared/result
 # Default ACL ensures SQLite and documents are writable by both service accounts.
 setfacl -m d:u::rwx,d:g::rwx,d:o::---,d:u:asterisk:rwx /var/lib/sanefax/shared /var/lib/sanefax/shared/docs /var/lib/sanefax/shared/results
 install -d -o root -g sanefax -m 0750 /etc/sanefax-tls
-openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj '/CN=SaneFax' -keyout /etc/sanefax-tls/key.pem -out /etc/sanefax-tls/cert.pem
+server_ip=$(hostname -I | awk '{print $1}')
+openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj '/CN=SaneFax' -addext "subjectAltName=DNS:SaneFax,IP:127.0.0.1,IP:$server_ip" -keyout /etc/sanefax-tls/key.pem -out /etc/sanefax-tls/cert.pem
 chgrp sanefax /etc/sanefax-tls/key.pem /etc/sanefax-tls/cert.pem
 chmod 0640 /etc/sanefax-tls/{key,cert}.pem
 echo "[4/6] Configuring dialplan..."
 install -m 0644 "$src/sanefax.conf" /etc/asterisk/sanefax.conf
 install -m 0755 "$src/result.py" /var/lib/asterisk/agi-bin/sanefax-result.py
+sed -i '1c#!/usr/bin/python3.11' /var/lib/asterisk/agi-bin/sanefax-result.py
 cp -a /etc/asterisk/extensions_custom.conf "/etc/asterisk/extensions_custom.conf.sanefax-$(date +%s).bak"
 printf '\n#include sanefax.conf\n' >> /etc/asterisk/extensions_custom.conf
 for svc in web worker; do
@@ -105,7 +108,7 @@ systemctl enable --now sanefax-web
 systemctl enable --now sanefax-worker
 systemctl is-active sanefax-web sanefax-worker
 echo "[6/6] Services active. Checking local HTTPS..."
-curl --fail --silent --show-error --cacert /etc/sanefax-tls/cert.pem --resolve SaneFax:9443:127.0.0.1 https://SaneFax:9443/login >/dev/null || echo "Local HTTPS probe requires trusted CIDR including localhost or certificate SAN; inspect service logs."
+curl --retry 5 --retry-connrefused --fail --silent --show-error --cacert /etc/sanefax-tls/cert.pem --resolve SaneFax:9443:127.0.0.1 https://SaneFax:9443/login >/dev/null
 echo "SaneFax experimental installed. URL: https://$(hostname -I | awk '{print $1}'):9443"
 echo "Username: admin | Password: selected during install"
 echo "Firewall unchanged: permit 9443 only from $cidr if required."

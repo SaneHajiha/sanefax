@@ -2,10 +2,10 @@ import os, re, time, uuid, secrets, hmac, sqlite3, ipaddress, csv, io
 from pathlib import Path
 from flask import Flask, request, session, redirect, abort, send_file, render_template_string, Response
 from werkzeug.security import check_password_hash, generate_password_hash
-R=Path('/var/lib/sanefax/shared')
+R=Path(os.environ.get('FAX_DATA_DIR','/var/lib/sanefax/shared'))
 app=Flask(__name__)
 app.secret_key=os.environ['FAX_SECRET']
-app.config.update(MAX_CONTENT_LENGTH=15*1024*1024,SESSION_COOKIE_SECURE=True,SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE='Strict')
+app.config.update(PERMANENT_SESSION_LIFETIME=1800,MAX_CONTENT_LENGTH=15*1024*1024,SESSION_COOKIE_SECURE=True,SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE='Strict')
 def db():
  c=sqlite3.connect(R/'fax.db',timeout=15); c.row_factory=sqlite3.Row; return c
 with db() as c:
@@ -17,7 +17,8 @@ with db() as c:
  c.execute("INSERT OR IGNORE INTO users VALUES('admin',?,'admin')",(os.environ['FAX_PASSWORD_HASH'],))
 def number(n): return bool(re.fullmatch('[0-9]{3,18}',n))
 def csrf():
- if not hmac.compare_digest(session.get('csrf','-'),request.form.get('csrf','')): abort(403)
+ token=session.get('csrf')
+ if not token or not hmac.compare_digest(token,request.form.get('csrf','')): abort(403)
 def audit(c,a): c.execute('INSERT INTO audit(actor,action,created) VALUES(?,?,?)',(session.get('user','system'),a,int(time.time())))
 @app.before_request
 def guard():
@@ -35,7 +36,7 @@ def login():
  if request.method=='POST':
   with db() as c:u=c.execute('SELECT * FROM users WHERE name=?',(request.form.get('name',''),)).fetchone()
   if u and check_password_hash(u['password'],request.form.get('password','')):
-   session.clear();session.update(user=u['name'],role=u['role'],csrf=secrets.token_hex(32));return redirect('/')
+   session.clear();session.permanent=True;session.update(user=u['name'],role=u['role'],csrf=secrets.token_hex(32));return redirect('/')
   time.sleep(2);abort(403)
  return render_template_string(BASE+'<main><h1>ورود به SaneFax</h1><form method="post"><input type="hidden" name="csrf" value="{{session.csrf}}"><input name="name" value="admin" required><input type="password" name="password" required><button>ورود</button></form></main>')
 @app.post('/logout')
@@ -46,11 +47,11 @@ def visible(c):
 def index():
  with db() as c:
   rows=visible(c); contacts=c.execute('SELECT * FROM contacts WHERE owner=?',(session['user'],)).fetchall()
-   settings=dict(c.execute('SELECT key,value FROM settings').fetchall())
+  settings=dict(c.execute('SELECT key,value FROM settings').fetchall())
  return render_template_string(BASE+PAGE,rows=rows,contacts=contacts,settings=settings,counts={s:sum(r['status']==s for r in rows) for s in ('received','success','queued','failed','unknown')})
 @app.post('/send')
 def send():
- n=request.form.get('number','');f=request.files.get('file')
+ n=request.form.get('number','').translate(str.maketrans('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩','01234567890123456789'));f=request.files.get('file')
  if not number(n) or not f:abort(400)
  i=uuid.uuid4().hex;p=R/'docs'/i
  with p.open('xb') as out:f.save(out)
@@ -77,6 +78,14 @@ def cancel(i):
   c.execute("UPDATE jobs SET status='cancelled' WHERE id=? AND status='queued' AND (?='admin' OR owner=?)",(i,session['role'],session['user']))
   audit(c,'cancel '+i[:32])
  return redirect('/')
+@app.after_request
+def secure_headers(response):
+ response.headers['Cache-Control']='no-store'
+ response.headers['X-Content-Type-Options']='nosniff'
+ response.headers['X-Frame-Options']='DENY'
+ response.headers['Referrer-Policy']='no-referrer'
+ response.headers['Content-Security-Policy']="default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+ return response
 @app.post('/contact')
 def contact():
  n=request.form.get('number','');name=request.form.get('name','').strip()[:100]
