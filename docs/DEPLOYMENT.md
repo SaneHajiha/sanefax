@@ -10,3 +10,5 @@ Fresh install 0.12: requires EL8, Issabel, Asterisk SendFAX/ReceiveFAX/SendDTMF 
 0.15 supersedes prior outbound allowlist instructions. Check queue before upgrade: queued jobs will become eligible immediately. Failed jobs are not automatically retried. Restrict access to trusted users and review PBX toll routes.
 
 0.16 Bale: use an authorized private chat or group, add the bot, obtain token and numeric chat ID, select text or PDF, test. PDF transfer discloses confidential document to an external provider; opt in only with authorization. Token is in SQLite backups; protect them. No historical automatic delivery. Unconfirmed delivery is not retried automatically.
+
+Text mode requires DejaVu Sans (EL8 package dejavu-sans-fonts) and Pillow RAQM support. If font absent, install from a trusted enabled RPM repository manually; no repo changes made by updater. Image mode supports JPEG, PNG, BMP, WebP, GIF, ICO and TIFF. Limits: 25 million pixels/frame, 20 TIFF pages, 12000 text characters. DOCX/XLSX/HEIC not supported.

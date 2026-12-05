@@ -222,3 +222,34 @@ class UploadCompatibilityTests(PanelTests):
    for data,kind in [(b'%PDF-1.7','pdf'),(b'\n%PDF-1.4','pdf'),(b'II*\x00','tiff'),(b'MM\x00*','tiff'),(b'II+\x00','tiff'),(b'not pdf','')]:
     p.write_bytes(data)
     self.assertEqual(app.upload_kind(p),kind)
+
+class MultiFormatTests(PanelTests):
+ def test_images(self):
+  from PIL import Image
+  t=self.login()
+  for fmt in ('PNG','JPEG','BMP','WEBP','TIFF','GIF'):
+   b=io.BytesIO();Image.new('RGB',(100,80),'white').save(b,format=fmt)
+   r=self.client.post('/send',data={'csrf':t,'number':'555987654','file':(io.BytesIO(b.getvalue()),'photo.'+fmt.lower())},base_url='https://localhost')
+   with self.client.session_transaction() as s: messages=s.get('_flashes',[])
+   self.assertEqual(r.headers.get('Location'),'/?tab=queue',str(messages))
+  with app.db() as c:
+   rows=c.execute("SELECT id,document_pages FROM jobs WHERE number='555987654'").fetchall()
+   self.assertEqual(len(rows),6)
+   for i,pages in rows:
+    p=Path(tmp.name)/'docs'/i
+    self.assertEqual(app.upload_kind(p),'pdf')
+    self.assertEqual(pages,1)
+    p.unlink()
+   c.execute("DELETE FROM jobs WHERE number='555987654'")
+ def test_text(self):
+  from PIL import features
+  self.assertTrue(features.check_feature('raqm'))
+  t=self.login()
+  r=self.client.post('/send',data={'csrf':t,'number':'555987655','input_mode':'text','fax_text':'سلام و احترام — English 123'},base_url='https://localhost')
+  with self.client.session_transaction() as s: messages=s.get('_flashes',[])
+  self.assertEqual(r.headers.get('Location'),'/?tab=queue',str(messages))
+  with app.db() as c:
+   i,pages=c.execute("SELECT id,document_pages FROM jobs WHERE number='555987655'").fetchone()
+   p=Path(tmp.name)/'docs'/i
+   self.assertEqual(app.upload_kind(p),'pdf');self.assertEqual(pages,1);p.unlink()
+   c.execute("DELETE FROM jobs WHERE number='555987655'")
