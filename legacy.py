@@ -40,8 +40,11 @@ def issabel(c,source=Path('/var/www/db/fax.db'),storage=Path('/var/www/faxes')):
          with temp.open('wb') as out:shutil.copyfileobj(f,out)
          os.replace(temp,target)
        try:
-        from pypdf import PdfReader
-        pages=len(PdfReader(target).pages)
+        prior=c.execute('SELECT document_pages FROM jobs WHERE id=?',(i,)).fetchone()
+        if prior and prior[0]>0:pages=prior[0]
+        else:
+         from pypdf import PdfReader
+         pages=len(PdfReader(target).pages)
        except Exception:pass
        break
       except OSError:errors+=1

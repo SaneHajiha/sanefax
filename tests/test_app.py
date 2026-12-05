@@ -24,7 +24,8 @@ class PanelTests(unittest.TestCase):
  def test_invalid_upload(self):
   t=self.login()
   r=self.client.post('/send',data=dict(csrf=t,number='02112345678',file=(io.BytesIO(b'invalid'),'bad.pdf')),base_url='https://localhost')
-  self.assertEqual(r.status_code,400)
+  self.assertEqual(r.status_code,303)
+  self.assertIn('tab=compose',r.headers['Location'])
  def test_outbound_requires_allowlist(self):
   t=self.login()
   self.assertEqual(self.client.post('/settings',data=dict(csrf=t,enabled='yes',destinations=''),base_url='https://localhost').status_code,400)
@@ -127,3 +128,16 @@ class LegacyRepairTests(unittest.TestCase):
     self.assertTrue((Path(tmp.name)/'docs'/(i+'.pdf')).exists())
    finally:
     with app.db() as c:c.execute('DELETE FROM jobs WHERE id=?',(i,))
+
+class InboxTests(PanelTests):
+ def test_tabs_and_hide(self):
+  t=self.login();i='d'*32
+  with app.db() as c:c.execute("INSERT OR REPLACE INTO jobs(id,direction,number,status,created) VALUES(?,?,?,?,?)",(i,'out','888123456','failed',123))
+  try:
+   self.assertNotIn(b'888123456',self.client.get('/?tab=sent',base_url='https://localhost').data)
+   self.assertIn(b'888123456',self.client.get('/?tab=failed',base_url='https://localhost').data)
+   self.assertEqual(self.client.post('/job/'+i+'/hide',data={'csrf':t},base_url='https://localhost').status_code,302)
+   self.assertNotIn(b'888123456',self.client.get('/?tab=failed',base_url='https://localhost').data)
+   self.assertIn(b'888123456',self.client.get('/?tab=trash',base_url='https://localhost').data)
+  finally:
+   with app.db() as c:c.execute('DELETE FROM jobs WHERE id=?',(i,))

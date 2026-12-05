@@ -4,3 +4,5 @@ Fresh installation on Issabel 5 / EL8 with Asterisk fax capabilities. Persian RT
 0.12.1 installer compatibility: dependency detection by command, optional PDF metadata tool, nonempty password policy. Missing mandatory packages still need a working trusted package source.
 
 0.13: fix nested Issabel archive paths, map observed done/failed/killed statuses, repair prior records, numeric modem identifiers, per-user PDF view requests and direct links. No spool permission changes. PDF metadata fallback via pypdf. Issabel status authoritative for its archived records; transferred pages still unknown unless engine reports them. Existing duplicate spool records are not deleted.
+
+0.14: simplify inbox, success-only sent, failure/cancelled tab, reversible panel-only trash, consistent detail layout, localized send validation. No deletion of original Issabel documents. Live browser/PBX validation pending.
