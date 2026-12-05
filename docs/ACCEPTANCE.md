@@ -17,3 +17,5 @@ Production release BLOCKED until all required gates pass with evidence.
 0.8: configured IVR DTMF profiles, wait before/after DTMF and ring timeout, call-file originate retries. Live IVR behavior and retries are unverified. No claim of automatic IVR discovery, no automatic retry after SendFAX returns uncertain. Direct trunk selection, full RBAC, HylaFAX dispatch and external notifications remain incomplete.
 
 0.9: remove contacts navigation and routes without deleting previous data; new composer and administrator defaults. Originate retries disabled because early answer and duplicate-delivery behavior have not been verified. Tests for defaults and navigation added. Production gate remains blocked by live PBX tests, direct trunk and HylaFAX dispatch, IVR discovery, external notifications and parser isolation.
+
+0.10: separate destination extension, admin IVR wait, explicit direct override and operator send permission. New tests cover option validation. No real PBX acceptance; full scope still incomplete.

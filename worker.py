@@ -27,9 +27,13 @@ def tick():
   if settings.get('enabled')!='yes':return
   c.execute("UPDATE jobs SET status='unknown',detail='No confirmed result' WHERE direction='out' AND status='dispatching' AND started<?",(int(time.time())-3600,))
   if c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatching','unknown')").fetchone():return
-  row=c.execute("SELECT id,number,dtmf,answer_wait,ring_wait,post_wait,max_retries FROM jobs WHERE status='queued' AND due<=? ORDER BY created LIMIT 1",(int(time.time()),)).fetchone()
+  row=c.execute("SELECT id,number,dtmf,answer_wait,ring_wait,post_wait,max_retries,owner FROM jobs WHERE status='queued' AND due<=? ORDER BY created LIMIT 1",(int(time.time()),)).fetchone()
   if not row:return
-  i,n,digits,before,ring,after,retries=row;c.execute("UPDATE jobs SET status='dispatching',started=?,attempts=attempts+1 WHERE id=?",(int(time.time()),i))
+  i,n,digits,before,ring,after,retries,owner=row
+  policy=c.execute('SELECT can_send FROM user_policy WHERE owner=?',(owner,)).fetchone()
+  if policy and not policy[0]:
+   c.execute("UPDATE jobs SET status='failed',detail='Destination denied: user send disabled' WHERE id=?",(i,));return
+  c.execute("UPDATE jobs SET status='dispatching',started=?,attempts=attempts+1 WHERE id=?",(int(time.time()),i))
  try:
   assert re.fullmatch('[a-f0-9]{32}',i) and re.fullmatch('[0-9]{3,18}',n)
   if n not in settings.get('destinations','').split():update(i,'failed','Destination denied');return

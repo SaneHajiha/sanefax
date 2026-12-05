@@ -1,2 +1,2 @@
-# SaneFax v0.9 test build
-Two navigation entries, redesigned composer, server-side default timing and pre-dial retries, per-number IVR profile saved from composer. Existing contacts retained but UI removed. Native fax and read-only Issabel integration. Automatic originate retry disabled pending safe answer/termination evidence. No claim of full production readiness. Direct trunk selection, HylaFAX send, automatic IVR discovery, complete RBAC, external notification and real PBX testing pending.
+# SaneFax v0.10 test build
+Optional destination extension in composer, configurable IVR wait, direct route override, server-side send permission for operators and API retry defaults. Existing contacts remain hidden. Automatic uncertain-delivery redial remains disabled. Direct trunk selection, HylaFAX dispatch, automatic IVR discovery, full RBAC, notifications and PBX acceptance remain outstanding.

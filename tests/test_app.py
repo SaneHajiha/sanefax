@@ -54,3 +54,15 @@ class DefaultsTests(PanelTests):
   self.login()
   r=self.client.get('/',base_url='https://localhost')
   self.assertNotIn(b'href="/?tab=contacts"',r.data)
+
+class ExtensionTests(unittest.TestCase):
+ def test_extension(self):
+  with app.app.test_request_context('/'):
+   self.assertEqual(app.fax_options({'destination_extension':'۱۲۳'},'admin','02187654321'),('123',7,90,0))
+ def test_direct(self):
+  with app.app.test_request_context('/'):
+   self.assertEqual(app.fax_options({'route_mode':'direct'},'admin','02187654321')[0],'')
+ def test_conflict(self):
+  from werkzeug.exceptions import BadRequest
+  with app.app.test_request_context('/'):
+   with self.assertRaises(BadRequest):app.fax_options({'destination_extension':'123','dtmf':'4'},'admin','02187654321')
