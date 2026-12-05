@@ -58,7 +58,10 @@ setfacl -m u:asterisk:rw /var/lib/sanefax/shared/fax.db
 echo '[Migration] Initializing database schema'
 systemd-run --wait --pipe --uid=sanefax --gid=sanefax --property=WorkingDirectory=/opt/sanefax --property=EnvironmentFile=/etc/sanefax.env --property=UMask=0007 /opt/sanefax/venv/bin/python -c 'import app'
 echo '[Web] Starting and checking HTTPS'
-systemctl reset-failed sanefax-web sanefax-worker
+systemctl daemon-reload
+systemctl reset-failed sanefax-web || true
+systemctl reset-failed sanefax-worker || true
+systemctl cat sanefax-worker.service >/dev/null
 systemctl start sanefax-web
 for i in $(seq 1 20); do
  if curl --noproxy '*' -ksf https://127.0.0.1:9443/login >/dev/null; then break; fi
@@ -93,6 +96,7 @@ systemctl enable --now sanefax-legacy.timer
 systemctl start sanefax-legacy.service || journalctl -u sanefax-legacy -n 15 --no-pager
 systemctl start sanefax-worker
 systemctl is-active sanefax-web sanefax-worker
+systemctl enable sanefax-worker
 trap - ERR
 echo "Update complete. Backup: $backup"
 echo "Open https://$(hostname -I | awk '{print $1}'):9443"
