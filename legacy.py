@@ -10,6 +10,7 @@ def issabel(c,source=Path('/var/www/db/fax.db'),storage=Path('/var/www/faxes')):
    src.row_factory=sqlite3.Row
    for r in src.execute('SELECT id,name,extension,clid_number,dev_id FROM fax'):
     item=dict(r);dev=Path(str(item['dev_id'] or '')).name
+    if dev.isdigit():dev='ttyIAX'+dev
     item['device_present']=bool(re.fullmatch(r'ttyIAX[0-9]+',dev) and (Path('/dev')/dev).exists())
     lines.append(item)
    for r in src.execute('SELECT id,pdf_file,modemdev,status,commID,errormsg,company_name,company_fax,fax_destiny_id,date,type,faxpath FROM info_fax_recvq'):
@@ -19,21 +20,32 @@ def issabel(c,source=Path('/var/www/db/fax.db'),storage=Path('/var/www/faxes')):
     try:created=int(datetime.fromisoformat(str(r['date'])).timestamp())
     except (ValueError,TypeError):created=0
     detail='Issabel: '+str(r['status'] or '')[:80]+' '+str(r['errormsg'] or '')[:100]
-    status='legacy_sent' if d=='out' else 'imported'
-    # Never infer success from undocumented Issabel status values.
+    status={'done': 'success' if d=='out' else 'received','failed':'failed','killed':'cancelled'}.get(str(r['status']).lower(),'legacy_sent' if d=='out' else 'imported')
+    # Resolve actual Issabel archive directory; reject traversal and symlinks.
+    rel=Path(str(r['faxpath'] or ''))
     name=Path(str(r['pdf_file'] or '')).name
-    if name and name.lower().endswith('.pdf'):
-     p=storage/('sent' if d=='out' else 'recvd')/name
-     if p.is_file() and not p.is_symlink() and p.stat().st_size<=30*1024*1024:
-      target=R/'docs'/(i+'.pdf')
-      if not target.exists():
+    pages=0
+    base=storage.resolve()
+    folder=base/rel
+    if not rel.is_absolute() and '..' not in rel.parts and rel.parts and rel.parts[0]==('sent' if d=='out' else 'recvd'):
+     for p in (folder/'fax.pdf',folder/name):
+      try:
+       if not p.resolve().is_relative_to(base) or p.is_symlink() or not p.is_file() or p.stat().st_size>30*1024*1024:continue
+       target=R/'docs'/(i+'.pdf')
        with p.open('rb') as f:
-        if f.read(4)==b'%PDF':
+        if f.read(4)!=b'%PDF':continue
+        if not target.exists():
          f.seek(0)
          temp=target.with_suffix('.partial')
          with temp.open('wb') as out:shutil.copyfileobj(f,out)
          os.replace(temp,target)
-    cur=c.execute("INSERT OR IGNORE INTO jobs(id,direction,number,status,created,detail,owner,source) VALUES(?,?,?,?,?,?,?,?)",(i,d,n,status,created,detail,'admin','Issabel'))
+       try:
+        from pypdf import PdfReader
+        pages=len(PdfReader(target).pages)
+       except Exception:pass
+       break
+      except OSError:errors+=1
+    cur=c.execute("INSERT INTO jobs(id,direction,number,status,created,detail,owner,source,document_pages) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,detail=excluded.detail,document_pages=CASE WHEN excluded.document_pages>0 THEN excluded.document_pages ELSE jobs.document_pages END WHERE jobs.source='Issabel'",(i,d,n,status,created,detail,'admin','Issabel',pages))
     count+=cur.rowcount
     c.commit()
  except (OSError,sqlite3.Error,ValueError) as e:
@@ -49,6 +61,9 @@ def sync():
    try:inventory.extend(p.name for p in root.iterdir() if p.is_file() and (root.name=='iaxmodem' or p.name.startswith('config.')))
    except OSError:pass
  count,errors,line_count=issabel(c)
+ if line_count or c.execute("SELECT 1 FROM jobs WHERE source='Issabel'").fetchone():
+  c.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',('legacy_status',f'Issabel: {line_count} virtual fax; {count} synchronized records; {errors} errors'))
+  c.commit();c.close();return
  # Legacy receipts: stable file identity; do not infer caller or success from filename.
  for root in (S/'recvq',S/'recv'):
   if not root.is_dir():continue

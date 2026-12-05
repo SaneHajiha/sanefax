@@ -102,3 +102,28 @@ class WorkerResultTests(unittest.TestCase):
    with app.db() as c:self.assertEqual(tuple(c.execute('SELECT status,pages,stage FROM jobs WHERE id=?',(i,)).fetchone()),('success',2,''))
   finally:
    with app.db() as c:c.execute('DELETE FROM jobs WHERE id=?',(i,))
+
+class LegacyRepairTests(unittest.TestCase):
+ def test_nested_archive(self):
+  import legacy, sqlite3
+  from unittest.mock import patch
+  from pypdf import PdfWriter
+  with tempfile.TemporaryDirectory() as t:
+   root=Path(t); store=root/'archive'; p=store/'sent/2026/12/5/123/0001';p.mkdir(parents=True)
+   writer=PdfWriter();writer.add_blank_page(width=595,height=842)
+   with (p/'fax.pdf').open('wb') as f:writer.write(f)
+   source=root/'fax.db'
+   with sqlite3.connect(source) as c:
+    c.executescript('CREATE TABLE fax(id,name,extension,clid_number,dev_id);CREATE TABLE info_fax_recvq(id,pdf_file,modemdev,status,commID,errormsg,company_name,company_fax,fax_destiny_id,date,type,faxpath);')
+    c.execute("INSERT INTO fax VALUES(1,'FAX','6100','','1')")
+    c.execute("INSERT INTO info_fax_recvq VALUES(998,'doc9.pdf','ttyIAX1','done','0001','','','123',1,'2026-12-05 05:00:00','out','sent/2026/12/5/123/0001')")
+   import hashlib
+   i=hashlib.sha256(b'issabel-record:998').hexdigest()[:32]
+   try:
+    with app.db() as c:
+     c.execute("INSERT INTO jobs(id,direction,number,status,created,source,reviewed) VALUES(?,?,?,?,?,?,?)",(i,'out','123','legacy_sent',0,'Issabel',1))
+     with patch.object(legacy,'R',Path(tmp.name)):legacy.issabel(c,source,store)
+     self.assertEqual(tuple(c.execute('SELECT status,document_pages,reviewed FROM jobs WHERE id=?',(i,)).fetchone()),('success',1,1))
+    self.assertTrue((Path(tmp.name)/'docs'/(i+'.pdf')).exists())
+   finally:
+    with app.db() as c:c.execute('DELETE FROM jobs WHERE id=?',(i,))
