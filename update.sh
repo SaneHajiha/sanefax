@@ -31,6 +31,8 @@ if c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatchi
 PY
 capabilities=$(asterisk -rx 'core show application SendDTMF')
 grep -q Synopsis <<< "$capabilities"
+scan=$(asterisk -rx 'core show application ToneScan')
+grep -q Synopsis <<< "$scan"
 systemctl stop sanefax-legacy.timer sanefax-legacy.service
 systemctl stop sanefax-worker sanefax-web
 cp -a /opt/sanefax/{app.py,worker.py,legacy.py} "$backup/"
