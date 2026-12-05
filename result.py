@@ -18,15 +18,16 @@ def smart():
    token=sys.argv[2] if len(sys.argv)==3 else ''
    if not re.fullmatch(r'88997[0-9]{12}',token) or not re.fullmatch(r'IAX2/(6100|6102)-[A-Za-z0-9]+',env.get('agi_channel','')):return
    c.execute('BEGIN IMMEDIATE')
-   row=c.execute("""SELECT t.job,t.target,t.digits,t.ring,t.scan FROM fax_route_tokens t JOIN jobs j ON j.id=t.job
+   row=c.execute("""SELECT t.job,t.target,t.digits,t.ring,t.scan,j.answer_wait,j.post_wait FROM fax_route_tokens t JOIN jobs j ON j.id=t.job
     WHERE t.token=? AND t.claimed=0 AND t.expires>=? AND j.direction='out' AND j.status='dispatching' AND j.stage!='cancel_requested'""",(token,int(time.time()))).fetchone()
    if not row:return
-   i,target,digits,ring,scan=row
+   i,target,digits,ring,scan,before,after=row
+   if not isinstance(before,int) or not isinstance(after,int) or not 0<=before<=60 or not 0<=after<=60:return
    if not re.fullmatch(r'[a-f0-9]{32}',i) or not re.fullmatch(r'[0-9]{3,26}',target) or not re.fullmatch(r'[0-9*#]{0,20}',digits) or not 15<=ring<=180 or not 2<=scan<=12:return
    if c.execute('UPDATE fax_route_tokens SET claimed=1 WHERE token=? AND claimed=0',(token,)).rowcount!=1:return
    c.execute('INSERT INTO fax_route_events VALUES(?,?,?,?)',(i,'dial',time.time(),'authorized'))
    c.commit()
-   for k,v in [('SF_JOB',i),('SF_TARGET',target),('SF_DIGITS',digits),('SF_RING',ring),('SF_SCAN',scan),('SF_OK','1')]:setvar(k,v)
+   for k,v in [('SF_JOB',i),('SF_TARGET',target),('SF_DIGITS',digits),('SF_RING',ring),('SF_SCAN',scan),('SF_BEFORE',before),('SF_AFTER',after),('SF_OK','1')]:setvar(k,v)
   elif mode=='smart-event' and len(sys.argv)==5:
    i,event,detail=sys.argv[2:]
    if not re.fullmatch(r'[a-f0-9]{32}',i) or event not in ('answer','scan','silence','dtmf','handoff','hangup','dial_end'):return

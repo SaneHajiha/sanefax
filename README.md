@@ -54,3 +54,6 @@ Independent update fragment polling every two seconds with asynchronous CSRF-pro
 
 ## 0.33
 Manual resend from terminal outgoing SaneFax document, prefilled editable form and explicit confirmation. Copies original document into independent job with parent/child audit relation. Same nonce is idempotent; active child and unknown outcome block repeat. Partial failed transfers blocked. No automatic redial.
+
+## 0.34
+Explicit configured IVR route is authoritative: validated stored pre/post waits passed by one-time AGI to Dial U; no ToneScan or silence gate before DTMF. Passive CED candidate counter retained. Unsupported smart digit syntax falls back to ordinary HylaFAX before durable submission. Historic scan timeout without DTMF/handoff shown as internal IVR stop, not confirmed remote busy. No automatic redial; no native SendFAX. Static dialplan regression added; live PBX test still required.

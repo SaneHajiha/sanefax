@@ -53,6 +53,7 @@ def sync(rows):
    elif state=='F':
     token=c.execute('SELECT claimed FROM fax_route_tokens WHERE job=?',(i,)).fetchone()
     if token and not token[0]:c.execute("UPDATE jobs SET detail=? WHERE id=?",('Smart route unclaimed: '+detail[:400],i))
+    elif token and c.execute("SELECT 1 FROM fax_route_events WHERE job=? AND event='scan' AND detail IN ('TIMEOUT','ERROR','HANGUP')",(i,)).fetchone() and not c.execute("SELECT 1 FROM fax_route_events WHERE job=? AND event IN ('dtmf','handoff')",(i,)).fetchone():c.execute("UPDATE jobs SET detail=? WHERE id=?",('Smart IVR stopped before DTMF: '+detail[:400],i))
     c.execute("UPDATE jobs SET status=?,stage='' WHERE id=?",('unknown' if pages else 'failed',i))
    elif state=='D':
     c.execute("UPDATE jobs SET status='unknown',stage='',detail='No confirmed result: page count mismatch' WHERE id=?",(i,))
@@ -250,7 +251,8 @@ def tick():
     ring,scan=route_budget(c,dial,requested_ring,before)
     transport=make_route(c,i,settings.get('dial_prefix','')+n,digits,ring,scan)
    except ValueError:
-    c.execute("UPDATE jobs SET status='failed',detail='Conversion or policy error: unsupported smart route' WHERE id=?",(i,));return
+    transport=dial
+    reason='smart_safe_fallback'
   if settings.get('smart_live','0')=='1' and not ready:reason='smart_safe_fallback'
   c.execute('INSERT OR REPLACE INTO fax_plans VALUES(?,?,?,?,?)',(i,speed,0 if transport!=dial else dial.count(','),host,reason))
   c.execute("UPDATE jobs SET status='dispatching',stage='submitting',started=?,attempts=attempts+1,engine_tag=?,dial_number=? WHERE id=?",(int(time.time()),tag,dial,i))

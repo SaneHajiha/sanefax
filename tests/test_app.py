@@ -454,3 +454,16 @@ class UpgradeFragmentTests(PanelTests):
   r=self.client.get('/upgrade/status-fragment',base_url='https://localhost')
   self.assertEqual(r.status_code,200)
   self.assertIn(b'upgrade-steps',r.data)
+
+class ExplicitIvrRouteTests(unittest.TestCase):
+ def test_dialplan_uses_configured_wait_and_no_tonescan_gate(self):
+  conf=(Path(__file__).resolve().parents[1]/'sanefax.conf').read_text()
+  section=conf.split('[sanefax-smart-answered]',1)[1].split('[sanefax-smart-end]',1)[0]
+  self.assertNotIn('ToneScan(',section)
+  self.assertNotIn('GOSUB_RESULT=ABORT',section)
+  self.assertIn('CONFIGURED_IVR',section)
+  self.assertLess(section.index('Wait(${ARG3})'),section.index('SendDTMF(${ARG2}'))
+  self.assertLess(section.index('SendDTMF(${ARG2}'),section.index('Wait(${ARG4})'))
+  self.assertIn('U(sanefax-smart-answered^${SF_JOB}^${SF_DIGITS}^${SF_BEFORE}^${SF_AFTER})',conf)
+ def test_ivr_failure_not_busy(self):
+  self.assertIn('اشغال واقعی مقصد تایید نشده',app.failure_help('Smart IVR stopped before DTMF: Busy'))
