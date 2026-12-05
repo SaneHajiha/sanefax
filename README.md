@@ -51,3 +51,6 @@ Reserved token route in from-internal-custom; AGI still requires authenticated m
 
 ## 0.32
 Independent update fragment polling every two seconds with asynchronous CSRF-protected requests; no full-page refresh needed. During web restart polling waits for reconnect. Fax timeline uses recorded events and bounded matched session log evidence; root helper grants read-only access to matched SaneFax sessions and worker backfills historical observations. No changes to fax negotiation or codecs. Live browser/EL8 validation pending.
+
+## 0.33
+Manual resend from terminal outgoing SaneFax document, prefilled editable form and explicit confirmation. Copies original document into independent job with parent/child audit relation. Same nonce is idempotent; active child and unknown outcome block repeat. Partial failed transfers blocked. No automatic redial.
