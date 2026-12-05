@@ -247,9 +247,27 @@ class MultiFormatTests(PanelTests):
   t=self.login()
   r=self.client.post('/send',data={'csrf':t,'number':'555987655','input_mode':'text','fax_text':'سلام و احترام — English 123'},base_url='https://localhost')
   with self.client.session_transaction() as s: messages=s.get('_flashes',[])
-  self.assertEqual(r.headers.get('Location'),'/?tab=queue',str(messages))
+  self.assertEqual(r.headers.get('Location'),'/?tab=queue',str((r.status_code,messages,r.data[:500])))
   with app.db() as c:
    i,pages=c.execute("SELECT id,document_pages FROM jobs WHERE number='555987655'").fetchone()
    p=Path(tmp.name)/'docs'/i
    self.assertEqual(app.upload_kind(p),'pdf');self.assertEqual(pages,1);p.unlink()
    c.execute("DELETE FROM jobs WHERE number='555987655'")
+
+class QueueRouteTests(PanelTests):
+ def test_active_count_and_route(self):
+  self.login();i='d'*32
+  with app.db() as c:c.execute("INSERT OR REPLACE INTO jobs(id,direction,number,status,created,dtmf,answer_wait,dial_number,stage,owner) VALUES(?,?,?,?,?,?,?,?,?,?)",(i,'out','22709000','dispatching',123,'8',7,'922709000','dialing','admin'))
+  try:
+   r=self.client.get('/?tab=queue',base_url='https://localhost')
+   self.assertIn('صف و در حال ارسال'.encode(),r.data)
+   self.assertIn(b'IVR:',r.data)
+   r=self.client.get('/job/'+i,base_url='https://localhost')
+   self.assertIn(b'<bdi>8</bdi>',r.data)
+   self.assertIn(b'922709000',r.data)
+  finally:
+   with app.db() as c:c.execute('DELETE FROM jobs WHERE id=?',(i,))
+ def test_failure_help(self):
+  self.assertIn('پاسخ نداده',app.failure_help('No answer'))
+  self.assertIn('سیگنال فکس',app.failure_help('No carrier'))
+  self.assertIn('تایید نشده',app.failure_help('No confirmed result'))

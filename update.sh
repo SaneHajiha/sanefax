@@ -12,6 +12,13 @@ cd "$tmp/src"
 # PDF page count is optional if pdfinfo is unavailable; install only the missing package.
 if ! command -v pdfinfo >/dev/null; then echo 'Warning: pdfinfo unavailable; install poppler-utils separately for page counts.'; fi
 /opt/sanefax/venv/bin/pip install -r requirements.txt
+# Text PDF requires a real Persian-capable font. Do not silently skip its regression.
+if ! find /usr/share/fonts -type f -name DejaVuSans.ttf -print 2>/dev/null | grep 'DejaVuSans.ttf' >/dev/null; then
+ echo 'Missing DejaVu Sans font required for Persian fax text.'
+ read -r -p 'Temporarily use Rocky baseos/appstream/extras to install dejavu-sans-fonts? [y/N]: ' font_ok
+ [[ "$font_ok" =~ ^[Yy]$ ]] || { echo 'Install dejavu-sans-fonts from a trusted source and rerun.'; exit 1; }
+ dnf --disablerepo='*' --enablerepo=baseos,appstream,extras install -y dejavu-sans-fonts
+fi
 /opt/sanefax/venv/bin/python -m py_compile app.py worker.py legacy.py bale.py
 /opt/sanefax/venv/bin/python -m unittest discover -s tests -v
 backup=/root/sanefax-update-$(date +%Y%m%d-%H%M%S)

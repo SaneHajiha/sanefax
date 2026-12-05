@@ -81,6 +81,13 @@ python3.11 -m venv /opt/sanefax/venv
 /opt/sanefax/venv/bin/pip install -r /opt/sanefax/requirements.txt
 # The installer uses umask 077 for secrets; runtime code must remain readable by service users.
 chmod -R a+rX /opt/sanefax/venv
+# Text PDF requires a real Persian-capable font. Do not silently skip its regression.
+if ! find /usr/share/fonts -type f -name DejaVuSans.ttf -print 2>/dev/null | grep 'DejaVuSans.ttf' >/dev/null; then
+ echo 'Missing DejaVu Sans font required for Persian fax text.'
+ read -r -p 'Temporarily use Rocky baseos/appstream/extras to install dejavu-sans-fonts? [y/N]: ' font_ok
+ [[ "$font_ok" =~ ^[Yy]$ ]] || { echo 'Install dejavu-sans-fonts from a trusted source and rerun.'; exit 1; }
+ dnf --disablerepo='*' --enablerepo=baseos,appstream,extras install -y dejavu-sans-fonts
+fi
 (cd "$src"; /opt/sanefax/venv/bin/python -m py_compile app.py worker.py legacy.py bale.py result.py; /opt/sanefax/venv/bin/python -m unittest discover -s tests -v)
 printf "%s" "$password" | /opt/sanefax/venv/bin/python -c '
 import secrets,sys

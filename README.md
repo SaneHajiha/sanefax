@@ -16,3 +16,5 @@ Fresh installation on Issabel 5 / EL8 with Asterisk fax capabilities. Persian RT
 0.17.1: fix over-escaped PDF regex and TIFF signatures; retain real upload regression and add direct signature checks.
 
 0.18: image/TIFF and UTF-8 text inputs normalize to A4 PDF via Pillow; typed Persian/English text uses RAQM and DejaVu Sans. GIF/ICO use first image, multipage TIFF up to 20 frames. Office files not supported. Font and RAQM required for text mode. Existing PDF path unchanged. Live fax validation pending.
+
+0.19: discover DejaVu Sans in system font directories; explicit font prerequisite before tests, display programmed IVR route and active/unknown queue count, Persian diagnostic hints. Does not infer real DTMF delivery or resolve outstanding callfiles. Existing active-job upgrade guard remains.
