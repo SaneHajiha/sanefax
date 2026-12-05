@@ -3,7 +3,7 @@ set -Eeuo pipefail
 umask 077
 trap 'echo "Installation failed at line $LINENO; inspect logs before retrying." >&2' ERR
 [[ $EUID == 0 ]] || { echo "Run as root"; exit 1; }
-echo "========== SaneFax 0.12 installation =========="
+echo "========== SaneFax 0.12.1 installation =========="
 source /etc/os-release
 [[ ${VERSION_ID%%.*} == 8 ]] || { echo "EL8 required"; exit 1; }
 command -v asterisk >/dev/null
@@ -19,18 +19,38 @@ command -v ss >/dev/null
 read -r -p "Trusted management IPv4 CIDR (example 192.168.0.0/24): " cidr </dev/tty
 echo "Experimental build — test server only."
 while true; do
- read -r -s -p "Enter new admin password (16+ characters): " password </dev/tty; echo
+ read -r -s -p "Enter new admin password (non-empty): " password </dev/tty; echo
  read -r -s -p "Confirm admin password: " confirm </dev/tty; echo
- if [[ ${#password} -ge 16 && "$password" == "$confirm" ]]; then break; fi
- echo "Passwords must match and contain at least 16 characters."
+ if [[ ${#password} -ge 1 && "$password" == "$confirm" ]]; then break; fi
+ echo "Passwords must match and must not be empty."
 done
 unset confirm
 echo "[1/6] Installing dependencies..."
 missing=()
-for pkg in python3.11 python3.11-pip ghostscript libtiff-tools poppler-utils git openssl acl; do
- rpm -q "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
-done
-if ((${#missing[@]})); then dnf install -y "${missing[@]}"; fi
+command -v python3.11 >/dev/null || missing+=(python3.11)
+if command -v python3.11 >/dev/null; then
+ python3.11 -m venv --help >/dev/null 2>&1 || missing+=(python3.11)
+ python3.11 -m ensurepip --version >/dev/null 2>&1 || missing+=(python3.11-pip)
+else
+ missing+=(python3.11-pip)
+fi
+command -v gs >/dev/null || missing+=(ghostscript)
+command -v tiff2pdf >/dev/null || missing+=(libtiff-tools)
+command -v git >/dev/null || missing+=(git)
+command -v openssl >/dev/null || missing+=(openssl)
+command -v setfacl >/dev/null || missing+=(acl)
+# Page metadata is optional; do not block installation over pdfinfo/tiffinfo alone.
+if ( ${#missing[@]} )); then
+ printf 'Missing required packages: %s\n' "${missing[*]}"
+ if ! dnf install -y "${missing[@]}"; then
+  echo 'Required dependencies could not be installed. Existing repositories were not modified.' >&2
+  echo 'Enable the correct repository for this EL8 distribution, or install matching trusted RPMs, then rerun.' >&2
+  exit 1
+ fi
+fi
+if ! command -v pdfinfo >/dev/null; then
+ echo 'Warning: pdfinfo not installed; PDF page count may be unavailable until poppler-utils is installed.'
+fi
 python3.11 -c 'import ipaddress,sys; assert ipaddress.ip_network(sys.argv[1]).version==4' "$cidr"
 command -v tiff2pdf
 command -v curl
@@ -58,7 +78,7 @@ printf "%s" "$password" | /opt/sanefax/venv/bin/python -c '
 import secrets,sys
 from werkzeug.security import generate_password_hash
 p=sys.stdin.read()
-if len(p)<16: raise SystemExit("Invalid password")
+if not p: raise SystemExit("Invalid password")
 with open("/etc/sanefax.env","x") as f:
  f.write("FAX_SECRET="+secrets.token_hex(32)+"\nFAX_PASSWORD_HASH="+generate_password_hash(p)+"\nFAX_CIDR="+sys.argv[1]+"\n")
 ' "$cidr"

@@ -4,3 +4,5 @@ Install on a snapshot-backed EL8 test PBX. Configure inbound custom destination 
 For v0.4 use admin panel to configure exact allowed numbers and mailbox DID ownership. No manual outbound flag required. Backup script creates private archive; run during maintenance, not during active calls.
 
 Fresh install 0.12: requires EL8, Issabel, Asterisk SendFAX/ReceiveFAX/SendDTMF and SpanDSP. Run pinned install.sh as root. Configure outbound allowlist and prefix, enable sending, test one known fax. For native inbound create Custom Destination sanefax-rx,s,1 and assign only a dedicated test DID. Existing virtual fax routes remain untouched. Check systemctl status sanefax-web sanefax-worker sanefax-legacy.timer; journalctl -u sanefax-worker -n 100. Do not retry unknown delivery without evidence. Export XLSX from filtered history.
+
+0.12.1: existing executable dependencies are reused even with no enabled RPM repositories. Missing mandatory packages are reported before installation. Optional pdfinfo is not a blocker. Passwords may be any nonempty value; use a strong password in production. No repositories are automatically enabled or rewritten.

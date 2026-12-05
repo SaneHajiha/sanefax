@@ -1,2 +1,4 @@
 # SaneFax v0.12 test release
 Fresh installation on Issabel 5 / EL8 with Asterisk fax capabilities. Persian RTL two-menu UI, XLSX report with summary/chart and filtered history, document/transfer page counts, queue diagnostics, prefix, IVR profiles and scoped API. Fresh install includes legacy scanner and pre-install software tests. Outbound disabled by default; configure exact destination allowlist and prefix. Inbound must be explicitly routed to sanefax-rx,s,1 or existing virtual fax imported read-only. Real fax tests not performed. Direct trunk/HylaFAX sending, automatic IVR discovery, full RBAC, external notifications, parser sandboxing and verified retry after failed calls are pending.
+
+0.12.1 installer compatibility: dependency detection by command, optional PDF metadata tool, nonempty password policy. Missing mandatory packages still need a working trusted package source.
