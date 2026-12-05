@@ -17,7 +17,7 @@ command -v ss >/dev/null
 read -r -p "Trusted management IPv4 CIDR (example 192.168.0.0/24): " cidr </dev/tty
 read -r -p "Install experimental SaneFax on TEST server? Type YES: " yes </dev/tty
 [[ $yes == YES ]] || exit 1
-dnf install -y python3.11 python3.11-pip ghostscript libtiff-tools git openssl
+dnf install -y python3.11 python3.11-pip ghostscript libtiff-tools git openssl acl
 python3.11 -c 'import ipaddress,sys; assert ipaddress.ip_network(sys.argv[1]).version==4' "$cidr"
 command -v tiff2pdf
 tmp=$(mktemp -d)
@@ -25,7 +25,9 @@ trap 'rm -rf "$tmp"' EXIT
 if [[ -f "$(dirname "$0")/app.py" ]]; then
  src=$(cd "$(dirname "$0")" && pwd)
 else
- git clone --depth 1 https://github.com/SaneHajiha/sanefax.git "$tmp/src"
+ git clone https://github.com/SaneHajiha/sanefax.git "$tmp/src"
+ [[ -n "${SANEFAX_REF:-}" ]] || { echo 'Set SANEFAX_REF to reviewed commit SHA'; exit 1; }
+ git -C "$tmp/src" checkout --detach "$SANEFAX_REF"
  src="$tmp/src"
 fi
 install -d -m 755 /opt/sanefax
@@ -49,6 +51,9 @@ install -d -o sanefax -g sanefax -m 2770 /var/lib/sanefax/shared
 chmod 0711 /var/lib/sanefax
 install -d -o sanefax -g sanefax -m 2770 /var/lib/sanefax/shared/docs
 install -d -o asterisk -g sanefax -m 2770 /var/lib/sanefax/shared/results
+setfacl -m u:asterisk:--x /var/lib/sanefax/shared
+# Default ACL ensures SQLite and documents are writable by both service accounts.
+setfacl -m d:u::rwx,d:g::rwx,d:o::--- /var/lib/sanefax/shared /var/lib/sanefax/shared/docs /var/lib/sanefax/shared/results
 install -d -o root -g sanefax -m 0750 /etc/sanefax-tls
 openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj '/CN=SaneFax' -keyout /etc/sanefax-tls/key.pem -out /etc/sanefax-tls/cert.pem
 chgrp sanefax /etc/sanefax-tls/key.pem /etc/sanefax-tls/cert.pem
