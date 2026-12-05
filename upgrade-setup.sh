@@ -29,5 +29,18 @@ OnUnitInactiveSec=15s
 [Install]
 WantedBy=timers.target
 UNIT
+cat >/etc/systemd/system/sanefax-upgrade.path <<'UNIT'
+[Unit]
+Description=Wake controlled updater immediately on administrator request
+[Path]
+PathExists=/var/lib/sanefax-upgrade/request/check
+PathExists=/var/lib/sanefax-upgrade/request/install
+PathExists=/var/lib/sanefax-upgrade/request/smart-prepare
+PathExists=/var/lib/sanefax-upgrade/request/smart-diagnose
+PathExists=/var/lib/sanefax-upgrade/request/smart-disable
+Unit=sanefax-upgrade.service
+[Install]
+WantedBy=multi-user.target
+UNIT
 systemctl daemon-reload
-systemctl enable --now sanefax-upgrade.timer
+systemctl enable --now sanefax-upgrade.timer sanefax-upgrade.path

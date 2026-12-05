@@ -514,3 +514,15 @@ class SharedMailboxTests(PanelTests):
     c.execute("DELETE FROM mailboxes WHERE did='6199'")
     c.execute("DELETE FROM jobs WHERE id=?",(i,))
     c.execute("DELETE FROM users WHERE name='boxoperator'")
+
+class ImmediateUpdaterTests(PanelTests):
+ def test_immediate_path_unit(self):
+  s=(Path(__file__).resolve().parents[1]/'upgrade-setup.sh').read_text()
+  self.assertIn('PathExists=/var/lib/sanefax-upgrade/request/check',s)
+  self.assertIn('PathExists=/var/lib/sanefax-upgrade/request/install',s)
+  self.assertIn('enable --now sanefax-upgrade.timer sanefax-upgrade.path',s)
+ def test_busy_request_rejected(self):
+  from unittest.mock import patch
+  t=self.login()
+  with patch.object(app,'upgrade_status',return_value={'state':'running'}):
+   self.assertEqual(self.client.post('/upgrade/check',data={'csrf':t},headers={'X-SaneFax-Async':'1'},base_url='https://localhost').status_code,409)

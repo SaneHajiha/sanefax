@@ -63,3 +63,6 @@ Bulk select all visible eligible documents or selected rows; transactional scope
 
 ## 0.36
 Discover virtual fax extension IDs from Issabel fax table and match incoming fax_destiny_id to extension. Existing historical receipts backfilled on sync. Admin-only default, shared membership, scoped list/detail/download/report/API, incoming box filter, admin editable public number and label. Read-only static IVR/ext-did candidate listing; dynamic routes not automatically assigned. Members can perform ordinary document operations including reversible trash; fine-grained permissions and per-unit Bale notifications not yet implemented. No external automatic IVR exploration or independent waveform/RTP decoding in this release.
+
+## 0.37
+Event-triggered updater using systemd.path fixed request markers, timer retained for maintenance. Explicit requests prioritized. Immediate client feedback, separate POST/poll locks, half-second status polling, no ignored click during status fetch. Server blocks duplicate running/pending requests and refuses install if checked candidate changed. No privilege elevation in browser. Web restart temporarily interrupts status fetch; actual deployment testing required.

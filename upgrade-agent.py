@@ -9,7 +9,7 @@ def api(path):
  with urllib.request.urlopen(req,timeout=15) as f:return json.loads(f.read(2000000))
 def write(state,message='',latest='',latest_version='',stage=0):
  installed=(BASE/'installed').read_text().strip() if (BASE/'installed').exists() else ''
- data=dict(state=state,message=message,latest=latest,installed=installed,latest_version=latest_version,stage=stage)
+ data=dict(state=state,message=message,latest=latest,installed=installed,latest_version=latest_version,stage=stage,updated_at=__import__('time').time())
  fd,p=tempfile.mkstemp(dir=BASE)
  with os.fdopen(fd,'w') as f:json.dump(data,f);f.flush();os.fsync(f.fileno())
  os.chmod(p,0o644);os.replace(p,BASE/'status.json')
@@ -37,11 +37,16 @@ def allow_session_logs():
     subprocess.run(['/usr/bin/setfacl','-m','u:asterisk:r--',str(p)],check=True,timeout=5)
  except (OSError,sqlite3.Error,subprocess.SubprocessError) as e:print('Session log access:',type(e).__name__,flush=True)
 def main():
- allow_session_logs()
+ # Prioritize explicit requests over background maintenance.
+ if not any((BASE/'request'/n).exists() for n in ('check','install','smart-prepare','smart-diagnose','smart-disable')):
+  allow_session_logs();return
  for action in ('disable','prepare','diagnose'):
   if take('smart-'+action):
    subprocess.run(['/usr/bin/python3.11','/usr/local/lib/sanefax/smart-admin.py',action],check=False,timeout=120)
    return
+ prior={}
+ try:prior=json.loads((BASE/'status.json').read_text())
+ except (OSError,ValueError):pass
  install=take('install');check=take('check')
  if not (install or check):return
  write('checking','در حال بررسی مخزن رسمی و نتیجه آزمون‌ها',stage=1)
@@ -54,6 +59,7 @@ def main():
    with urllib.request.urlopen('https://raw.githubusercontent.com/SaneHajiha/sanefax/'+sha+'/VERSION',timeout=10) as f:version=f.read(32).decode().strip()
    if not re.fullmatch(r'\d+\.\d+(?:\.\d+)?',version):version=''
   except (OSError,ValueError):pass
+  if install and (prior.get('state')!='available' or prior.get('latest')!=sha):write('unverified','نسخه بررسی‌شده تغییر کرده؛ دوباره بررسی کنید.',sha,version,1);return
   if sha==installed:write('current','آخرین نسخه نصب شده است',sha,version,1);return
   runs=api('/actions/workflows/check.yml/runs?head_sha='+sha+'&event=push&per_page=10')['workflow_runs']
   if not any(r.get('head_sha')==sha and r.get('conclusion')=='success' and r.get('status')=='completed' for r in runs):
