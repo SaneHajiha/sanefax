@@ -200,7 +200,8 @@ class UploadCompatibilityTests(PanelTests):
   t=self.login()
   for data in (b.getvalue(),b'\n'+b.getvalue()):
    r=self.client.post('/send',data={'csrf':t,'number':'555123456','file':(io.BytesIO(data),'document.pdf')},base_url='https://localhost')
-   self.assertEqual(r.headers.get('Location'),'/?tab=queue')
+   with self.client.session_transaction() as s: messages=s.get('_flashes',[])
+   self.assertEqual(r.headers.get('Location'),'/?tab=queue',str(messages))
   with app.db() as c:
    rows=c.execute("SELECT id,document_pages FROM jobs WHERE number='555123456'").fetchall()
    self.assertEqual(len(rows),2)
@@ -214,3 +215,10 @@ class UploadCompatibilityTests(PanelTests):
    r=self.client.get('/?tab='+tab,base_url='https://localhost')
    self.assertEqual(r.status_code,200)
    self.assertIn(b'class="hero',r.data)
+
+ def test_signature_detection(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=Path(td)/'document'
+   for data,kind in [(b'%PDF-1.7','pdf'),(b'\n%PDF-1.4','pdf'),(b'II*\x00','tiff'),(b'MM\x00*','tiff'),(b'II+\x00','tiff'),(b'not pdf','')]:
+    p.write_bytes(data)
+    self.assertEqual(app.upload_kind(p),kind)

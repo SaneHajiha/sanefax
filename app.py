@@ -123,8 +123,8 @@ def job_detail(i):
  return render_template_string(BASE+DETAIL,r=r,note=n[0] if n else '',has_pdf=bool(pdf_path(i)),reason=queue_reason(r,settings,blocked),views=views,bale_configured=bool(settings.get('bale_token') and settings.get('bale_chat')))
 def upload_kind(p):
  with p.open('rb') as f:head=f.read(1024)
- if re.search(rb'%PDF-[0-9]\\.[0-9]',head):return 'pdf'
- if head.startswith((b'II*\\0',b'MM\\0*',b'II+\\0',b'MM\\0+')):return 'tiff'
+ if re.search(rb'%PDF-[0-9]\.[0-9]',head):return 'pdf'
+ if head.startswith((b'II*\0',b'MM\0*',b'II+\0',b'MM\0+')):return 'tiff'
  return ''
 def save_upload(f,p):
  try:

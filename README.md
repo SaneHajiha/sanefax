@@ -12,3 +12,5 @@ Fresh installation on Issabel 5 / EL8 with Asterisk fax capabilities. Persian RT
 0.16: shared navigation and refreshed CSS, preserve list filters on hide/restore/cancel/retry, optional admin-configured Bale text/PDF notifications for newly received fax, manual PDF send. Existing records are baselined on config save. No automatic retry of uncertain Bale deliveries. Token stored in protected SQLite settings, not encrypted at rest. Test endpoint uses fixed TLS host; live Bale not verified. Legacy timer triggers notifications every two minutes.
 
 0.17: restore visible gradient workspace and summary cards on all fax lists; shared hero and card hierarchy in settings/account/detail; PDF structural validation via pypdf with header detection within first 1024 bytes; rejects encrypted and invalid PDFs. Real browser and live fax acceptance pending.
+
+0.17.1: fix over-escaped PDF regex and TIFF signatures; retain real upload regression and add direct signature checks.
