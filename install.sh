@@ -3,6 +3,7 @@ set -Eeuo pipefail
 umask 077
 trap 'echo "Installation failed at line $LINENO; inspect logs before retrying." >&2' ERR
 [[ $EUID == 0 ]] || { echo "Run as root"; exit 1; }
+echo "========== SaneFax installation =========="
 source /etc/os-release
 [[ ${VERSION_ID%%.*} == 8 ]] || { echo "EL8 required"; exit 1; }
 command -v asterisk >/dev/null
@@ -28,6 +29,7 @@ echo "[1/6] Installing dependencies..."
 dnf install -y python3.11 python3.11-pip ghostscript libtiff-tools git openssl acl
 python3.11 -c 'import ipaddress,sys; assert ipaddress.ip_network(sys.argv[1]).version==4' "$cidr"
 command -v tiff2pdf
+command -v curl
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 if [[ -f "$(dirname "$0")/app.py" ]]; then
@@ -41,6 +43,7 @@ fi
 echo "[2/6] Installing application..."
 install -d -m 755 /opt/sanefax
 install -m 644 "$src"/{app.py,worker.py,requirements.txt} /opt/sanefax/
+install -m 755 "$src/backup.sh" /opt/sanefax/backup.sh
 python3.11 -m venv /opt/sanefax/venv
 /opt/sanefax/venv/bin/pip install -r /opt/sanefax/requirements.txt
 printf "%s" "$password" | /opt/sanefax/venv/bin/python -c '
@@ -113,4 +116,5 @@ echo "SaneFax experimental installed. URL: https://$(hostname -I | awk '{print $
 echo "Username: admin | Password: selected during install"
 echo "Firewall unchanged: permit 9443 only from $cidr if required."
 echo "Inbound custom destination: sanefax-rx,s,1"
+echo "Backup: /opt/sanefax/backup.sh"
 echo "Outbound disabled. Configure exact permitted destinations in admin panel."

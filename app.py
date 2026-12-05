@@ -15,6 +15,11 @@ with db() as c:
  CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,actor TEXT,action TEXT,created INTEGER);
  CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);""")
  c.execute("INSERT OR IGNORE INTO users VALUES('admin',?,'admin')",(os.environ['FAX_PASSWORD_HASH'],))
+ c.executescript("""CREATE TABLE IF NOT EXISTS mailboxes(did TEXT PRIMARY KEY,label TEXT NOT NULL,owner TEXT NOT NULL REFERENCES users(name));
+ CREATE TABLE IF NOT EXISTS notes(job TEXT PRIMARY KEY,note TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY,owner TEXT NOT NULL,job TEXT NOT NULL UNIQUE,created INTEGER NOT NULL,seen INTEGER DEFAULT 0);""")
+ for col,definition in [('did',"TEXT DEFAULT ''"),('due','INTEGER DEFAULT 0'),('started','INTEGER DEFAULT 0')]:
+  if col not in [r[1] for r in c.execute('PRAGMA table_info(jobs)')]: c.execute('ALTER TABLE jobs ADD COLUMN '+col+' '+definition)
 def number(n): return bool(re.fullmatch('[0-9]{3,18}',n))
 def csrf():
  token=session.get('csrf')
@@ -42,17 +47,23 @@ def login():
 @app.post('/logout')
 def logout():session.clear();return redirect('/login')
 def visible(c):
- return c.execute("SELECT * FROM jobs WHERE (?='admin' OR owner=?) AND number LIKE ? ORDER BY created DESC LIMIT 1000",(session['role'],session['user'],'%'+request.args.get('q','')[:50]+'%')).fetchall()
+ return c.execute("SELECT * FROM jobs WHERE (?='admin' OR owner=?) AND number LIKE ? AND (?='' OR status=?) AND (?='' OR direction=?) ORDER BY created DESC LIMIT 1000",(session['role'],session['user'],'%'+request.args.get('q','')[:50]+'%',request.args.get('status',''),request.args.get('status',''),request.args.get('direction',''),request.args.get('direction',''))).fetchall()
 @app.get('/')
 def index():
  with db() as c:
   rows=visible(c); contacts=c.execute('SELECT * FROM contacts WHERE owner=?',(session['user'],)).fetchall()
   settings=dict(c.execute('SELECT key,value FROM settings').fetchall())
- return render_template_string(BASE+PAGE,rows=rows,contacts=contacts,settings=settings,counts={s:sum(r['status']==s for r in rows) for s in ('received','success','queued','failed','unknown')})
+  boxes=c.execute('SELECT * FROM mailboxes').fetchall() if session['role']=='admin' else []
+  users=c.execute('SELECT name,role FROM users').fetchall() if session['role']=='admin' else []
+  notices=c.execute("SELECT * FROM notifications WHERE (?='admin' OR owner=?) AND seen=0 ORDER BY created DESC LIMIT 50",(session['role'],session['user'])).fetchall()
+ return render_template_string(BASE+PAGE,rows=rows,contacts=contacts,settings=settings,boxes=boxes,users=users,notices=notices,counts={s:sum(r['status']==s for r in rows) for s in ('received','success','queued','failed','unknown')})
 @app.post('/send')
 def send():
  n=request.form.get('number','').translate(str.maketrans('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩','01234567890123456789'));f=request.files.get('file')
  if not number(n) or not f:abort(400)
+ try:delay=int(request.form.get('delay','0'))
+ except ValueError:abort(400)
+ if not 0<=delay<=10080:abort(400)
  i=uuid.uuid4().hex;p=R/'docs'/i
  with p.open('xb') as out:f.save(out)
  with p.open('rb') as src:magic=src.read(4)
@@ -86,6 +97,39 @@ def secure_headers(response):
  response.headers['Referrer-Policy']='no-referrer'
  response.headers['Content-Security-Policy']="default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
  return response
+@app.post('/mailbox')
+def mailbox():
+ if session['role']!='admin':abort(403)
+ did=request.form.get('did','');label=request.form.get('label','').strip()[:100];owner=request.form.get('owner','')
+ if not number(did) or not label:abort(400)
+ with db() as c:
+  if not c.execute('SELECT 1 FROM users WHERE name=?',(owner,)).fetchone():abort(400)
+  c.execute('INSERT OR REPLACE INTO mailboxes VALUES(?,?,?)',(did,label,owner));audit(c,'mailbox '+did)
+ return redirect('/')
+@app.post('/read-notices')
+def read_notices():
+ with db() as c:c.execute("UPDATE notifications SET seen=1 WHERE (?='admin' OR owner=?)",(session['role'],session['user']))
+ return redirect('/')
+@app.post('/retry/<i>')
+def retry(i):
+ with db() as c:
+  r=c.execute("SELECT * FROM jobs WHERE id=? AND direction='out' AND status='failed' AND (?='admin' OR owner=?)",(i,session['role'],session['user'])).fetchone()
+  if not r or not r['detail'].startswith(('Destination denied','Conversion or policy error')):abort(409)
+  c.execute("UPDATE jobs SET status='queued',due=?,started=0,detail='' WHERE id=?",(int(time.time()),i));audit(c,'retry '+i)
+ return redirect('/')
+@app.post('/contact/delete/<int:i>')
+def contact_delete(i):
+ with db() as c:c.execute('DELETE FROM contacts WHERE id=? AND owner=?',(i,session['user']))
+ return redirect('/')
+@app.post('/password')
+def password():
+ p=request.form.get('password','');old=request.form.get('old','')
+ if len(p)<16:abort(400)
+ with db() as c:
+  r=c.execute('SELECT password FROM users WHERE name=?',(session['user'],)).fetchone()
+  if not check_password_hash(r[0],old):abort(403)
+  c.execute('UPDATE users SET password=? WHERE name=?',(generate_password_hash(p),session['user']));audit(c,'password change')
+ session.clear();return redirect('/login')
 @app.post('/contact')
 def contact():
  n=request.form.get('number','');name=request.form.get('name','').strip()[:100]
@@ -116,4 +160,4 @@ def report():
  for r in rows:w.writerow([r[k] for k in ('id','direction','number','status','created','pages')])
  return Response('\ufeff'+buf.getvalue(),mimetype='text/csv',headers={'Content-Disposition':'attachment; filename=fax.csv'})
 BASE="""<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SaneFax</title><style>body{margin:0;background:#f2f5fa;color:#17233b;font:15px Tahoma,sans-serif}header{background:#123047;color:white;padding:22px}main{max-width:1100px;margin:auto;padding:20px}section{background:white;border:1px solid #dfe5ee;border-radius:14px;padding:20px;margin:16px 0;overflow:auto}input,button,select{font:inherit;padding:10px;margin:4px;border:1px solid #bbc5d2;border-radius:8px}button{background:#087e83;color:white}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{padding:12px;border-bottom:1px solid #dfe5ee;text-align:right}a{color:#087e83}@media(prefers-color-scheme:dark){body{background:#101827;color:#eee}section{background:#1b273a;border-color:#34435a}a{color:#72dfd7}}</style><header> SaneFax | مرکز فکس سازمانی</header>"""
-PAGE="""<main><h1>داشبورد فکس</h1><section>{% for s,n in counts.items() %}<span style="display:inline-block;padding:12px">{{s}}: {{n}}</span>{% endfor %}</section><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{session.csrf}}"><button>خروج</button></form><section><h2>ارسال فکس</h2><form method="post" action="/send" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{session.csrf}}"><input name="number" placeholder="شماره مقصد" required dir="ltr"><input type="file" name="file" accept=".pdf,.tif,.tiff" required><button>ثبت در صف</button></form></section><section><h2>صندوق فکس</h2><form><input name="q" placeholder="جستجوی شماره"><button>جستجو</button></form><a href="/report">خروجی CSV</a><table><tr><th>مسیر</th><th>شماره</th><th>وضعیت</th><th>صفحه</th><th>جزئیات</th><th>فایل</th></tr>{% for r in rows %}<tr><td>{{'دریافتی' if r.direction=='in' else 'ارسالی'}}</td><td>{{r.number}}</td><td>{{ {'received':'دریافت شده','success':'موفق','failed':'ناموفق','queued':'در صف','dispatching':'در حال ارسال','unknown':'نامعلوم'}.get(r.status,r.status) }}</td><td>{{r.pages}}</td><td>{{r.detail}}</td><td><a href="/document/{{r.id}}">PDF</a>{% if r.status=="queued" %}<form method="post" action="/cancel/{{r.id}}"><input type="hidden" name="csrf" value="{{session.csrf}}"><button>لغو</button></form>{% endif %}</td></tr>{% else %}<tr><td colspan="6">صندوق خالی است</td></tr>{% endfor %}</table></section><section><h2>مخاطبان</h2><form method="post" action="/contact"><input type="hidden" name="csrf" value="{{session.csrf}}"><input name="name" placeholder="نام" required><input name="number" placeholder="شماره" required><button>افزودن</button></form>{% for c in contacts %}<p>{{c.name}} — {{c.number}}</p>{% endfor %}</section>{% if session.role=='admin' %}<section><h2>تنظیم ارسال فکس</h2><form method="post" action="/settings"><input type="hidden" name="csrf" value="{{session.csrf}}"><label>شماره‌های مجاز (با فاصله)</label><input name="destinations" value="{{settings.get('destinations','')}}"><label><input type="checkbox" name="enabled" value="yes" {% if settings.get('enabled')=='yes' %}checked{% endif %}>فعال‌سازی ارسال</label><button>ذخیره</button></form></section><section><h2>ایجاد کاربر</h2><form method="post" action="/user"><input type="hidden" name="csrf" value="{{session.csrf}}"><input name="name" placeholder="نام کاربری" required><input type="password" name="password" minlength="16" required><button>ایجاد کاربر</button></form></section>{% endif %}</main>"""
+PAGE="""<main><h1>داشبورد فکس</h1><section><h2>اعلان‌ها ({{notices|length}})</h2>{% for n in notices %}<p>فکس جدید <a href="/document/{{n.job}}">دانلود</a></p>{% endfor %}<form action="/read-notices" method="post"><input type="hidden" name="csrf" value="{{session.csrf}}"><button>خوانده شد</button></form></section><section>{% for s,n in counts.items() %}<span style="display:inline-block;padding:12px">{{s}}: {{n}}</span>{% endfor %}</section><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{session.csrf}}"><button>خروج</button></form><section><h2>ارسال فکس</h2><form method="post" action="/send" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{session.csrf}}"><input name="number" placeholder="شماره مقصد" required dir="ltr"><input type="file" name="file" accept=".pdf,.tif,.tiff" required><label>تاخیر ارسال (دقیقه)</label><input type="number" min="0" max="10080" name="delay" value="0"><button>ثبت در صف</button></form></section><section><h2>صندوق فکس</h2><form><input name="q" placeholder="جستجوی شماره"><select name="direction"><option value="">همه</option><option value="in">دریافتی</option><option value="out">ارسالی</option></select><select name="status"><option value="">همه وضعیت‌ها</option>{% for s in ["received","success","queued","failed","unknown","cancelled"] %}<option>{{s}}</option>{% endfor %}</select><button>جستجو</button></form><a href="/report">خروجی CSV</a><table><tr><th>مسیر</th><th>شماره</th><th>وضعیت</th><th>صفحه</th><th>جزئیات</th><th>فایل</th></tr>{% for r in rows %}<tr><td>{{'دریافتی' if r.direction=='in' else 'ارسالی'}}</td><td>{{r.number}}</td><td>{{ {'received':'دریافت شده','success':'موفق','failed':'ناموفق','queued':'در صف','dispatching':'در حال ارسال','unknown':'نامعلوم'}.get(r.status,r.status) }}</td><td>{{r.pages}}</td><td>{{r.detail}}</td><td><a href="/document/{{r.id}}">PDF</a>{% if r.status=="queued" %}<form method="post" action="/cancel/{{r.id}}"><input type="hidden" name="csrf" value="{{session.csrf}}"><button>لغو</button></form>{% endif %}</td></tr>{% else %}<tr><td colspan="6">صندوق خالی است</td></tr>{% endfor %}</table></section><section><h2>مخاطبان</h2><form method="post" action="/contact"><input type="hidden" name="csrf" value="{{session.csrf}}"><input name="name" placeholder="نام" required><input name="number" placeholder="شماره" required><button>افزودن</button></form>{% for c in contacts %}<form method="post" action="/contact/delete/{{c.id}}"><input type="hidden" name="csrf" value="{{session.csrf}}">{{c.name}} — {{c.number}} <button>حذف</button></form>{% endfor %}</section>{% if session.role=='admin' %}<section><h2>تنظیم ارسال فکس</h2><form method="post" action="/settings"><input type="hidden" name="csrf" value="{{session.csrf}}"><label>شماره‌های مجاز (با فاصله)</label><input name="destinations" value="{{settings.get('destinations','')}}"><label><input type="checkbox" name="enabled" value="yes" {% if settings.get('enabled')=='yes' %}checked{% endif %}>فعال‌سازی ارسال</label><button>ذخیره</button></form></section><section><h2>صندوق‌های فکس</h2><form action="/mailbox" method="post"><input type="hidden" name="csrf" value="{{session.csrf}}"><input name="did" placeholder="DID"><input name="label" placeholder="نام واحد"><select name="owner">{% for u in users %}<option>{{u.name}}</option>{% endfor %}</select><button>ذخیره</button></form>{% for b in boxes %}<p>{{b.did}} — {{b.label}} — {{b.owner}}</p>{% endfor %}<h2>ایجاد کاربر</h2><form method="post" action="/user"><input type="hidden" name="csrf" value="{{session.csrf}}"><input name="name" placeholder="نام کاربری" required><input type="password" name="password" minlength="16" required><button>ایجاد کاربر</button></form></section>{% endif %}<section><h2>تغییر رمز</h2><form action="/password" method="post"><input type="hidden" name="csrf" value="{{session.csrf}}"><input type="password" name="old" placeholder="رمز فعلی"><input type="password" name="password" placeholder="رمز جدید" minlength="16"><button>تغییر</button></form></section></main>"""

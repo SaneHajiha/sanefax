@@ -11,19 +11,25 @@ def tick():
    j=json.loads(f.read_text());i=j['id'];d=j['direction'];assert re.fullmatch('[a-f0-9]{32}',i) and d in ('in','out')
    ok=j['status']=='SUCCESS'; pages=int(j['pages'] or 0)
    if d=='in':
-    with db() as c:c.execute("INSERT OR IGNORE INTO jobs(id,direction,number,status,created) VALUES(?,?,?,?,?)",(i,d,j['number'],'unknown',int(time.time())))
+    with db() as c:
+     did=j.get('did','')
+     box=c.execute('SELECT owner FROM mailboxes WHERE did=?',(did,)).fetchone()
+     c.execute("INSERT OR IGNORE INTO jobs(id,direction,number,status,created,did,owner) VALUES(?,?,?,?,?,?,?)",(i,d,j['number'],'unknown',int(time.time()),did,box[0] if box else 'admin'))
     if ok:run(['tiff2pdf','-o',str(R/'docs'/(i+'.pdf')),str(D/(i+'.tif'))])
-   update(i,('received' if d=='in' else 'success') if ok else 'failed',j['error'][:200],pages);f.unlink()
+   update(i,('received' if d=='in' else 'success') if ok else 'failed',j['error'][:200],pages)
+   if ok and d=='in':
+    with db() as c:c.execute('INSERT OR IGNORE INTO notifications(owner,job,created) SELECT owner,id,? FROM jobs WHERE id=?',(int(time.time()),i))
+   f.unlink()
   except Exception as e:print('result',type(e).__name__,flush=True)
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
   settings=dict(c.execute('SELECT key,value FROM settings').fetchall())
   if settings.get('enabled')!='yes':return
-  c.execute("UPDATE jobs SET status='unknown',detail='No confirmed result' WHERE direction='out' AND status='dispatching' AND created<?",(int(time.time())-3600,))
+  c.execute("UPDATE jobs SET status='unknown',detail='No confirmed result' WHERE direction='out' AND status='dispatching' AND started<?",(int(time.time())-3600,))
   if c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatching','unknown')").fetchone():return
-  row=c.execute("SELECT id,number FROM jobs WHERE status='queued' ORDER BY created LIMIT 1").fetchone()
+  row=c.execute("SELECT id,number FROM jobs WHERE status='queued' AND due<=? ORDER BY created LIMIT 1",(int(time.time()),)).fetchone()
   if not row:return
-  i,n=row;c.execute("UPDATE jobs SET status='dispatching',created=? WHERE id=?",(int(time.time()),i))
+  i,n=row;c.execute("UPDATE jobs SET status='dispatching',started=? WHERE id=?",(int(time.time()),i))
  try:
   assert re.fullmatch('[a-f0-9]{32}',i) and re.fullmatch('[0-9]{3,18}',n)
   if n not in settings.get('destinations','').split():update(i,'failed','Destination denied');return

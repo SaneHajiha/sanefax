@@ -7,3 +7,5 @@ Production release BLOCKED until all required gates pass with evidence.
 - Untrusted PDF/TIFF parser isolation and resource limits: incomplete.
 - Multiple DID/mailboxes and RBAC, notifications, cover pages, scheduling, backup/restore, upgrade/uninstall: incomplete.
 - No production installer announcement until acceptance.
+
+0.4 adds initial mailbox ownership, in-app notifications, scheduling, password change, contact deletion and backup. Restore, external notifications, cover pages, upgrade/uninstall, isolation and real PBX testing remain incomplete. Backup is not a consistent snapshot during active calls.
