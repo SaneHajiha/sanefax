@@ -9,3 +9,5 @@ Production release BLOCKED until all required gates pass with evidence.
 - No production installer announcement until acceptance.
 
 0.4 adds initial mailbox ownership, in-app notifications, scheduling, password change, contact deletion and backup. Restore, external notifications, cover pages, upgrade/uninstall, isolation and real PBX testing remain incomplete. Backup is not a consistent snapshot during active calls.
+
+0.6: read-only Issabel fax.db integration based on observed Issabel 5 schema, dashboard and document management. Live populated database import and fax tests not run. No automatic creation of virtual modems or HylaFAX send implementation.

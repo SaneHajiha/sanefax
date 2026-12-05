@@ -1,14 +1,53 @@
-import os,sqlite3,time,hashlib,subprocess,re,json,stat
+import os,sqlite3,time,hashlib,subprocess,re,json,stat,shutil
+from datetime import datetime
 from pathlib import Path
 R=Path('/var/lib/sanefax/shared')
 S=Path('/var/spool/hylafax')
+def issabel(c,source=Path('/var/www/db/fax.db'),storage=Path('/var/www/faxes')):
+ lines=[];count=0;errors=0
+ try:
+  with sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True,timeout=10) as src:
+   src.row_factory=sqlite3.Row
+   for r in src.execute('SELECT id,name,extension,clid_number,dev_id FROM fax'):
+    item=dict(r);dev=Path(str(item['dev_id'] or '')).name
+    item['device_present']=bool(re.fullmatch(r'ttyIAX[0-9]+',dev) and (Path('/dev')/dev).exists())
+    lines.append(item)
+   for r in src.execute('SELECT id,pdf_file,modemdev,status,commID,errormsg,company_name,company_fax,fax_destiny_id,date,type,faxpath FROM info_fax_recvq'):
+    i=hashlib.sha256(('issabel-record:'+str(r['id'])).encode()).hexdigest()[:32]
+    d='out' if str(r['type']).lower()=='out' else 'in'
+    n=str(r['company_fax'] or '')[:60]
+    try:created=int(datetime.fromisoformat(str(r['date'])).timestamp())
+    except (ValueError,TypeError):created=0
+    detail='Issabel: '+str(r['status'] or '')[:80]+' '+str(r['errormsg'] or '')[:100]
+    status='legacy_sent' if d=='out' else 'imported'
+    # Never infer success from undocumented Issabel status values.
+    name=Path(str(r['pdf_file'] or '')).name
+    if name and name.lower().endswith('.pdf'):
+     p=storage/('sent' if d=='out' else 'recvd')/name
+     if p.is_file() and not p.is_symlink() and p.stat().st_size<=30*1024*1024:
+      target=R/'docs'/(i+'.pdf')
+      if not target.exists():
+       with p.open('rb') as f:
+        if f.read(4)==b'%PDF':
+         f.seek(0)
+         temp=target.with_suffix('.partial')
+         with temp.open('wb') as out:shutil.copyfileobj(f,out)
+         os.replace(temp,target)
+    cur=c.execute("INSERT OR IGNORE INTO jobs(id,direction,number,status,created,detail,owner,source) VALUES(?,?,?,?,?,?,?,?)",(i,d,n,status,created,detail,'admin','Issabel'))
+    count+=cur.rowcount
+    c.commit()
+ except (OSError,sqlite3.Error,ValueError) as e:
+  errors+=1;c.rollback();print('Issabel sync:',type(e).__name__,flush=True)
+ c.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',('legacy_lines',json.dumps(lines,ensure_ascii=False)))
+ c.commit()
+ return count,errors,len(lines)
 def sync():
  c=sqlite3.connect(R/'fax.db',timeout=20)
  inventory=[]
  for root in (Path('/etc/iaxmodem'),S/'etc'):
   if root.is_dir():
    inventory.extend(p.name for p in root.iterdir() if p.is_file() and (root.name=='iaxmodem' or p.name.startswith('config.')))
- count=0; errors=0
+ count,errors,line_count=issabel(c)
  # Legacy receipts: stable file identity; do not infer caller or success from filename.
  for root in (S/'recvq',S/'recv'):
   if not root.is_dir():continue
@@ -44,7 +83,7 @@ def sync():
     cur=c.execute("INSERT OR IGNORE INTO jobs(id,direction,number,status,created,detail,owner,source) VALUES(?,?,?,?,?,?,?,?)",(i,'out',n,'legacy_sent',int(p.stat().st_mtime),'Completed queue record; result unverified: '+p.name,'admin','HylaFAX'))
     count+=cur.rowcount;c.commit()
    except (OSError,sqlite3.Error):errors+=1;c.rollback()
- for k,v in [('legacy_status',f'HylaFAX scan: {count} new records; {errors} errors; {time.strftime("%Y-%m-%d %H:%M")}'),('legacy_inventory', '\n'.join(sorted(set(inventory))) or 'No readable modem configuration found')]:
+ for k,v in [('legacy_status',f'Issabel / HylaFAX: {line_count} virtual fax; {count} new records; {errors} errors; {time.strftime("%Y-%m-%d %H:%M")}'),('legacy_inventory', '\n'.join(sorted(set(inventory))) or 'No readable modem configuration found')]:
   c.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',(k,v))
  c.commit();c.close()
 if __name__=='__main__':sync()

@@ -18,11 +18,12 @@ import sqlite3
 c=sqlite3.connect('/var/lib/sanefax/shared/fax.db')
 if c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatching','unknown')").fetchone():raise SystemExit('Resolve outstanding fax before upgrade')
 PY
+systemctl stop sanefax-legacy.timer sanefax-legacy.service
 systemctl stop sanefax-worker sanefax-web
-cp -a /opt/sanefax/{app.py,worker.py} "$backup/"
+cp -a /opt/sanefax/{app.py,worker.py,legacy.py} "$backup/"
 cp -a /var/lib/sanefax/shared/fax.db "$backup/"
 # Restore code and database on failure; no Asterisk or HylaFAX config changes.
-rollback(){ echo "Update failed; restoring previous code and database"; systemctl stop sanefax-web sanefax-worker || true; cp -a "$backup/"{app.py,worker.py} /opt/sanefax/; cp -a "$backup/fax.db" /var/lib/sanefax/shared/; systemctl start sanefax-web sanefax-worker || true; }
+rollback(){ echo "Update failed; restoring previous code and database"; systemctl stop sanefax-web sanefax-worker || true; cp -a "$backup/"{app.py,worker.py,legacy.py} /opt/sanefax/; cp -a "$backup/fax.db" /var/lib/sanefax/shared/; systemctl start sanefax-web sanefax-worker sanefax-legacy.timer || true; }
 trap 'rollback' ERR
 install -m 644 app.py worker.py legacy.py /opt/sanefax/
 chmod -R a+rX /opt/sanefax/venv
@@ -37,8 +38,7 @@ for i in $(seq 1 20); do
  sleep 1
 done
 curl --noproxy '*' -ksf https://127.0.0.1:9443/login >/dev/null
-systemctl start sanefax-worker
-# Read-only legacy integration under existing asterisk identity, no new privileges.
+ # Read-only legacy integration under existing asterisk identity, no new privileges.
 cat > /etc/systemd/system/sanefax-legacy.service <<'UNIT'
 [Unit]
 Description=SaneFax legacy archive scan
@@ -63,6 +63,8 @@ UNIT
 systemctl daemon-reload
 systemctl enable --now sanefax-legacy.timer
 systemctl start sanefax-legacy.service || journalctl -u sanefax-legacy -n 15 --no-pager
+trap - ERR
+systemctl start sanefax-worker
 systemctl is-active sanefax-web sanefax-worker
 echo "Update complete. Backup: $backup"
 echo "Open https://$(hostname -I | awk '{print $1}'):9443"
