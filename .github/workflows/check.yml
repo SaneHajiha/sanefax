@@ -1,0 +1,9 @@
+name: Static checks
+on: [push, pull_request]
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m py_compile app.py worker.py result.py
+      - run: bash -n install.sh

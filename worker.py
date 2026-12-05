@@ -1,0 +1,47 @@
+import os,re,time,json,sqlite3,subprocess,shutil,fcntl
+from pathlib import Path
+R=Path('/var/lib/sanefax/shared'); S=Path('/var/spool/asterisk'); D=S/'sanefax-data'
+def db():return sqlite3.connect(R/'fax.db',timeout=15)
+def run(args):subprocess.run(args,check=True,timeout=90,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+def update(i,s,d='',p=0):
+ with db() as c:c.execute('UPDATE jobs SET status=?,detail=?,pages=? WHERE id=?',(s,d,p,i))
+def tick():
+ for f in (R/'results').glob('*.json'):
+  try:
+   j=json.loads(f.read_text());i=j['id'];d=j['direction'];assert re.fullmatch('[a-f0-9]{32}',i) and d in ('in','out')
+   ok=j['status']=='SUCCESS'; pages=int(j['pages'] or 0)
+   if d=='in':
+    with db() as c:c.execute("INSERT OR IGNORE INTO jobs(id,direction,number,status,created) VALUES(?,?,?,?,?)",(i,d,j['number'],'unknown',int(time.time())))
+    if ok:run(['tiff2pdf','-o',str(R/'docs'/(i+'.pdf')),str(D/(i+'.tif'))])
+   update(i,('received' if d=='in' else 'success') if ok else 'failed',j['error'][:200],pages);f.unlink()
+  except Exception as e:print('result',type(e).__name__,flush=True)
+ if not Path('/etc/sanefax-outbound-enabled').is_file():return
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  c.execute("UPDATE jobs SET status='unknown',detail='No confirmed result' WHERE direction='out' AND status='dispatching' AND created<?",(int(time.time())-3600,))
+  if c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatching','unknown')").fetchone():return
+  row=c.execute("SELECT id,number FROM jobs WHERE status='queued' ORDER BY created LIMIT 1").fetchone()
+  if not row:return
+  i,n=row;c.execute("UPDATE jobs SET status='dispatching',created=? WHERE id=?",(int(time.time()),i))
+ try:
+  assert re.fullmatch('[a-f0-9]{32}',i) and re.fullmatch('[0-9]{3,18}',n)
+  allowed=Path('/etc/sanefax-destination-regex').read_text().strip()
+  if not re.fullmatch(allowed,n):update(i,'failed','Destination denied');return
+  src=R/'docs'/i;pdf=R/'docs'/(i+'.pdf');tif=D/(i+'.tif')
+  with src.open('rb') as f:magic=f.read(4)
+  if magic==b'%PDF':shutil.copyfile(src,pdf)
+  else:run(['tiff2pdf','-o',str(pdf),str(src)])
+  run(['gs','-dSAFER','-dBATCH','-dNOPAUSE','-sDEVICE=tiffg3','-r204x196','-sPAPERSIZE=a4','-dFIXEDMEDIA','-dPDFFitPage','-sOutputFile='+str(tif),str(pdf)])
+ except Exception:update(i,'failed','Conversion or policy error');return
+ try:
+  f=S/'sanefax-stage'/(i+'.call')
+  f.write_text(f'Channel: Local/{n}@from-internal/n\nMaxRetries: 0\nWaitTime: 60\nContext: sanefax-tx\nExtension: s\nPriority: 1\nSetvar: SF_ID={i}\nSetvar: SF_NUMBER={n}\n')
+  os.rename(f,S/'outgoing'/f.name)
+ except Exception:update(i,'unknown','Dispatch uncertain')
+if __name__=='__main__':
+ with (D/'worker.lock').open('w') as lock:
+  fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+  while True:
+   try:tick()
+   except Exception as e:print(type(e).__name__,flush=True)
+   time.sleep(3)

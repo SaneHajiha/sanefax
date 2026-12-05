@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+trap 'echo "Installation failed at line $LINENO; inspect logs before retrying." >&2' ERR
+[[ $EUID == 0 ]] || { echo "Run as root"; exit 1; }
+source /etc/os-release
+[[ ${VERSION_ID%%.*} == 8 ]] || { echo "EL8 required"; exit 1; }
+command -v asterisk >/dev/null
+id asterisk >/dev/null
+for app in SendFAX ReceiveFAX; do asterisk -rx "core show application $app" | grep -q "Synopsis"; done
+asterisk -rx 'fax show capabilities' | grep -qi spandsp
+for p in /opt/sanefax /etc/sanefax.env /etc/asterisk/sanefax.conf /var/lib/sanefax /etc/systemd/system/sanefax-web.service /etc/systemd/system/sanefax-worker.service; do
+ [[ ! -e "$p" ]] || { echo "Existing installation: $p"; exit 1; }
+done
+command -v ss >/dev/null
+[[ -z "$(ss -H -ltn 'sport = :9443')" ]] || { echo "Port 9443 occupied"; exit 1; }
+read -r -p "Trusted management IPv4 CIDR (example 192.168.0.0/24): " cidr </dev/tty
+read -r -p "Install experimental SaneFax on TEST server? Type YES: " yes </dev/tty
+[[ $yes == YES ]] || exit 1
+dnf install -y python3.11 python3.11-pip ghostscript libtiff-tools git openssl
+python3.11 -c 'import ipaddress,sys; assert ipaddress.ip_network(sys.argv[1]).version==4' "$cidr"
+command -v tiff2pdf
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+if [[ -f "$(dirname "$0")/app.py" ]]; then
+ src=$(cd "$(dirname "$0")" && pwd)
+else
+ git clone --depth 1 https://github.com/SaneHajiha/sanefax.git "$tmp/src"
+ src="$tmp/src"
+fi
+install -d -m 755 /opt/sanefax
+install -m 644 "$src"/{app.py,worker.py,requirements.txt} /opt/sanefax/
+python3.11 -m venv /opt/sanefax/venv
+/opt/sanefax/venv/bin/pip install -r /opt/sanefax/requirements.txt
+/opt/sanefax/venv/bin/python - "$cidr" <<'PY'
+import getpass,secrets,sys
+from werkzeug.security import generate_password_hash
+p=getpass.getpass("Admin password (16+ characters): ")
+if len(p)<16 or p!=getpass.getpass("Confirm password: "): raise SystemExit("Invalid password")
+with open("/etc/sanefax.env","x") as f:
+ f.write("FAX_SECRET="+secrets.token_hex(32)+"\nFAX_PASSWORD_HASH="+generate_password_hash(p)+"\nFAX_CIDR="+sys.argv[1]+"\n")
+PY
+getent group sanefax >/dev/null || groupadd --system sanefax
+id sanefax >/dev/null 2>&1 || useradd --system -g sanefax -s /sbin/nologin sanefax
+install -d -o sanefax -g sanefax -m 0700 /var/lib/sanefax /var/lib/sanefax/uploads
+install -d -o asterisk -g asterisk -m 0700 /var/spool/asterisk/sanefax-stage /var/spool/asterisk/sanefax-data
+# Worker and web exchange jobs through a dedicated shared group directory.
+install -d -o sanefax -g sanefax -m 2770 /var/lib/sanefax/shared
+chmod 0711 /var/lib/sanefax
+install -d -o sanefax -g sanefax -m 2770 /var/lib/sanefax/shared/docs
+install -d -o asterisk -g sanefax -m 2770 /var/lib/sanefax/shared/results
+install -d -o root -g sanefax -m 0750 /etc/sanefax-tls
+openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj '/CN=SaneFax' -keyout /etc/sanefax-tls/key.pem -out /etc/sanefax-tls/cert.pem
+chgrp sanefax /etc/sanefax-tls/key.pem /etc/sanefax-tls/cert.pem
+chmod 0640 /etc/sanefax-tls/{key,cert}.pem
+install -m 0644 "$src/sanefax.conf" /etc/asterisk/sanefax.conf
+install -m 0755 "$src/result.py" /var/lib/asterisk/agi-bin/sanefax-result.py
+cp -a /etc/asterisk/extensions_custom.conf "/etc/asterisk/extensions_custom.conf.sanefax-$(date +%s).bak"
+printf '\n#include sanefax.conf\n' >> /etc/asterisk/extensions_custom.conf
+for svc in web worker; do
+ if [[ $svc == web ]]; then
+ user=sanefax; cmd='/opt/sanefax/venv/bin/gunicorn --workers 2 --bind 0.0.0.0:9443 --certfile /etc/sanefax-tls/cert.pem --keyfile /etc/sanefax-tls/key.pem app:app'
+ else
+ user=asterisk; cmd='/opt/sanefax/venv/bin/python worker.py'
+ fi
+ cat > /etc/systemd/system/sanefax-$svc.service <<EOF
+[Unit]
+Description=SaneFax $svc
+After=network.target asterisk.service
+[Service]
+User=$user
+SupplementaryGroups=sanefax
+WorkingDirectory=/opt/sanefax
+EnvironmentFile=/etc/sanefax.env
+ExecStart=$cmd
+Restart=on-failure
+UMask=0007
+NoNewPrivileges=true
+PrivateTmp=true
+[Install]
+WantedBy=multi-user.target
+EOF
+done
+asterisk -rx 'dialplan reload'
+asterisk -rx 'dialplan show sanefax-rx' | grep -q ReceiveFAX
+systemctl daemon-reload
+systemctl enable --now sanefax-web
+systemctl enable --now sanefax-worker
+systemctl is-active sanefax-web sanefax-worker
+echo "SaneFax experimental installed. URL: https://$(hostname -I | awk '{print $1}'):9443"
+echo "Username: admin | Password: selected during install"
+echo "Firewall unchanged: permit 9443 only from $cidr if required."
+echo "Inbound custom destination: sanefax-rx,s,1"
+echo "Outbound disabled. See README before enabling."
