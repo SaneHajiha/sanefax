@@ -26,9 +26,11 @@ class PanelTests(unittest.TestCase):
   r=self.client.post('/send',data=dict(csrf=t,number='02112345678',file=(io.BytesIO(b'invalid'),'bad.pdf')),base_url='https://localhost')
   self.assertEqual(r.status_code,303)
   self.assertIn('tab=compose',r.headers['Location'])
- def test_outbound_requires_allowlist(self):
+ def test_outbound_without_allowlist(self):
   t=self.login()
-  self.assertEqual(self.client.post('/settings',data=dict(csrf=t,enabled='yes',destinations=''),base_url='https://localhost').status_code,400)
+  self.assertEqual(self.client.post('/settings',data=dict(csrf=t,dial_prefix='9'),base_url='https://localhost').status_code,302)
+  self.assertNotIn(b'name="destinations"',self.client.get('/?tab=settings',base_url='https://localhost').data)
+  self.assertNotIn(b'name="enabled"',self.client.get('/?tab=settings',base_url='https://localhost').data)
 
 class FaxOptionsTests(unittest.TestCase):
  def test_valid(self):
@@ -69,8 +71,8 @@ class ExtensionTests(unittest.TestCase):
    with self.assertRaises(BadRequest):app.fax_options({'destination_extension':'123','dtmf':'4'},'admin','02187654321')
 
 class QueueDisplayTests(unittest.TestCase):
- def test_disabled_queue(self):
-  self.assertEqual(app.queue_reason({'status':'queued'}, {}, False),'ارسال خروجی غیرفعال است')
+ def test_queue_ignores_old_allowlist(self):
+  self.assertEqual(app.queue_reason({'status':'queued','number':'22709000','due':0}, {'enabled':'no','destinations':''}, True),'در انتظار تعیین تکلیف ارسال قبلی')
 
 class ExportTests(PanelTests):
  def test_excel(self):
@@ -141,3 +143,22 @@ class InboxTests(PanelTests):
    self.assertIn(b'888123456',self.client.get('/?tab=trash',base_url='https://localhost').data)
   finally:
    with app.db() as c:c.execute('DELETE FROM jobs WHERE id=?',(i,))
+
+class OpenDestinationTests(unittest.TestCase):
+ def test_worker_ignores_old_settings(self):
+  import worker,sqlite3
+  from unittest.mock import patch
+  with tempfile.TemporaryDirectory() as td:
+   root=Path(td); (root/'docs').mkdir();(root/'results').mkdir();(root/'sanefax-stage').mkdir();(root/'outgoing').mkdir()
+   with sqlite3.connect(root/'fax.db') as c:
+    with app.db() as src:src.backup(c)
+    c.execute('DELETE FROM jobs')
+    c.execute("INSERT OR REPLACE INTO settings VALUES('enabled','no')")
+    c.execute("INSERT OR REPLACE INTO settings VALUES('destinations','')")
+    c.execute("INSERT OR REPLACE INTO settings VALUES('dial_prefix','9')")
+    c.execute("INSERT INTO jobs(id,direction,number,status,created,owner) VALUES(?,?,?,?,?,?)",('e'*32,'out','22709000','queued',0,'admin'))
+   (root/'docs'/('e'*32)).write_bytes(b'%PDF-test')
+   with patch.object(worker,'R',root),patch.object(worker,'S',root),patch.object(worker,'D',root),patch.object(worker,'run'):
+    worker.tick()
+   self.assertIn('Channel: Local/922709000@from-internal/n',(root/'outgoing'/('e'*32+'.call')).read_text())
+   with sqlite3.connect(root/'fax.db') as c:self.assertEqual(c.execute('SELECT status FROM jobs').fetchone()[0],'dispatching')
