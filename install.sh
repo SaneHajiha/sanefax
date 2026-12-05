@@ -26,7 +26,11 @@ while true; do
 done
 unset confirm
 echo "[1/6] Installing dependencies..."
-dnf install -y python3.11 python3.11-pip ghostscript libtiff-tools git openssl acl
+missing=()
+for pkg in python3.11 python3.11-pip ghostscript libtiff-tools git openssl acl; do
+ rpm -q "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
+done
+if ((${#missing[@]})); then dnf install -y "${missing[@]}"; fi
 python3.11 -c 'import ipaddress,sys; assert ipaddress.ip_network(sys.argv[1]).version==4' "$cidr"
 command -v tiff2pdf
 command -v curl
@@ -46,6 +50,8 @@ install -m 644 "$src"/{app.py,worker.py,requirements.txt} /opt/sanefax/
 install -m 755 "$src/backup.sh" /opt/sanefax/backup.sh
 python3.11 -m venv /opt/sanefax/venv
 /opt/sanefax/venv/bin/pip install -r /opt/sanefax/requirements.txt
+# The installer uses umask 077 for secrets; runtime code must remain readable by service users.
+chmod -R a+rX /opt/sanefax/venv
 printf "%s" "$password" | /opt/sanefax/venv/bin/python -c '
 import secrets,sys
 from werkzeug.security import generate_password_hash
@@ -96,6 +102,7 @@ WorkingDirectory=/opt/sanefax
 EnvironmentFile=/etc/sanefax.env
 ExecStart=$cmd
 Restart=on-failure
+RestartSec=3s
 UMask=0007
 NoNewPrivileges=true
 PrivateTmp=true
@@ -105,6 +112,10 @@ EOF
 done
 asterisk -rx 'dialplan reload'
 asterisk -rx 'dialplan show sanefax-rx' | grep -q ReceiveFAX
+for user in sanefax asterisk; do
+ runuser -u "$user" -- /opt/sanefax/venv/bin/python -V
+done
+runuser -u sanefax -- /opt/sanefax/venv/bin/python -c "import flask, gunicorn"
 echo "[5/6] Starting services..."
 systemctl daemon-reload
 systemctl enable --now sanefax-web
