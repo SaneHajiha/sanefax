@@ -3,7 +3,7 @@ set -Eeuo pipefail
 umask 077
 trap 'echo "Installation failed at line $LINENO; inspect logs before retrying." >&2' ERR
 [[ $EUID == 0 ]] || { echo "Run as root"; exit 1; }
-echo "========== SaneFax 0.12.1 installation =========="
+echo "========== SaneFax 0.12.2 installation =========="
 source /etc/os-release
 [[ ${VERSION_ID%%.*} == 8 ]] || { echo "EL8 required"; exit 1; }
 command -v asterisk >/dev/null
@@ -16,13 +16,19 @@ for p in /opt/sanefax /etc/sanefax.env /etc/asterisk/sanefax.conf /var/lib/sanef
 done
 command -v ss >/dev/null
 [[ -z "$(ss -H -ltn 'sport = :9443')" ]] || { echo "Port 9443 occupied"; exit 1; }
-read -r -p "Trusted management IPv4 CIDR (example 192.168.0.0/24): " cidr </dev/tty
+# Default to the user's private management network; override explicitly via environment.
+cidr=${SANEFAX_CIDR:-192.168.0.0/16}
 echo "Experimental build — test server only."
 while true; do
- read -r -s -p "Enter new admin password (non-empty): " password </dev/tty; echo
+ read -r -s -p "Enter admin password (Enter = 12345678, test only): " password </dev/tty; echo
+ if [[ -z "$password" ]]; then
+  password=12345678
+  echo "WARNING: default test password selected. Change it before production use."
+  break
+ fi
  read -r -s -p "Confirm admin password: " confirm </dev/tty; echo
- if [[ ${#password} -ge 1 && "$password" == "$confirm" ]]; then break; fi
- echo "Passwords must match and must not be empty."
+ if [[ "$password" == "$confirm" ]]; then break; fi
+ echo "Passwords must match."
 done
 unset confirm
 echo "[1/6] Installing dependencies..."
@@ -40,9 +46,11 @@ command -v git >/dev/null || missing+=(git)
 command -v openssl >/dev/null || missing+=(openssl)
 command -v setfacl >/dev/null || missing+=(acl)
 # Page metadata is optional; do not block installation over pdfinfo/tiffinfo alone.
-if ( ${#missing[@]} )); then
+if ((${#missing[@]})); then
  printf 'Missing required packages: %s\n' "${missing[*]}"
- if ! dnf install -y "${missing[@]}"; then
+ read -r -p 'Temporarily use Rocky BaseOS/AppStream/Extras to install required packages? [y/N]: ' approve </dev/tty
+ [[ "$approve" == y || "$approve" == Y ]] || exit 1
+ if ! dnf --disablerepo='*' --enablerepo=baseos,appstream,extras install -y "${missing[@]}"; then
   echo 'Required dependencies could not be installed. Existing repositories were not modified.' >&2
   echo 'Enable the correct repository for this EL8 distribution, or install matching trusted RPMs, then rerun.' >&2
   exit 1
