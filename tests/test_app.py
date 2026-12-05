@@ -157,10 +157,11 @@ class OpenDestinationTests(unittest.TestCase):
     c.execute("INSERT OR REPLACE INTO settings VALUES('destinations','')")
     c.execute("INSERT OR REPLACE INTO settings VALUES('dial_prefix','9')")
     c.execute("INSERT INTO jobs(id,direction,number,status,created,owner) VALUES(?,?,?,?,?,?)",('e'*32,'out','22709000','queued',0,'admin'))
-   (root/'docs'/('e'*32)).write_bytes(b'%PDF-test')
-   with patch.object(worker,'R',root),patch.object(worker,'S',root),patch.object(worker,'D',root),patch.object(worker,'run'):
+   (root/'docs'/('e'*32)).write_bytes(b'%PDF-1.4\n')
+   with patch.object(worker,'R',root),patch.object(worker,'S',root),patch.object(worker,'D',root),patch.object(worker,'snapshot',return_value=[]),patch.object(worker,'client',return_value='request id is 42 (group id 42)'):
     worker.tick()
-   self.assertIn('Channel: Local/922709000@from-internal/n',(root/'outgoing'/('e'*32+'.call')).read_text())
+   self.assertFalse((root/'outgoing'/('e'*32+'.call')).exists())
+   with sqlite3.connect(root/'fax.db') as c:self.assertEqual(c.execute('SELECT engine_id,dial_number FROM jobs').fetchone(),('42','922709000'))
    with sqlite3.connect(root/'fax.db') as c:self.assertEqual(c.execute('SELECT status FROM jobs').fetchone()[0],'dispatching')
 
 class NavigationBaleTests(PanelTests):
@@ -309,5 +310,25 @@ class LiveStatusTests(PanelTests):
    self.assertIn(b'data-live-region="document"',r.data)
    self.assertIn(b'data-live-region="technical"',r.data)
    self.assertIn(b'name="note"',r.data)
+  finally:
+   with app.db() as c:c.execute('DELETE FROM jobs WHERE id=?',(i,))
+
+class HylaTests(unittest.TestCase):
+ def test_format(self):
+  import worker
+  self.assertEqual(worker.parse_status('5|SFabc|D| 1:1 | 1:1|'),[('5','SFabc','D',1,1,1,'')])
+ def test_dial(self):
+  import worker
+  self.assertEqual(worker.dial_string('9','22709000','8',2),'922709000,,,8')
+ def test_uncertain_never_resubmits(self):
+  import worker
+  from unittest.mock import patch
+  i='d'*32
+  with app.db() as c:c.execute("INSERT OR REPLACE INTO jobs(id,direction,number,status,created,engine_tag) VALUES(?,?,?,?,?,?)",(i,'out','123','unknown',0,'SF'+i))
+  try:
+   with patch.object(worker,'db',app.db),patch.object(worker,'snapshot',return_value=[]),patch.object(worker,'client') as cl:
+    worker.tick();cl.assert_not_called()
+   with patch.object(worker,'db',app.db):worker.sync([('42','SF'+i,'D',1,1,1,'')])
+   with app.db() as c:self.assertEqual(c.execute('SELECT status FROM jobs WHERE id=?',(i,)).fetchone()[0],'success')
   finally:
    with app.db() as c:c.execute('DELETE FROM jobs WHERE id=?',(i,))

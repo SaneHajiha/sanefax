@@ -9,7 +9,7 @@ source /etc/os-release
 command -v asterisk >/dev/null
 [[ -t 0 || -r /dev/tty ]] || { echo 'Interactive terminal required'; exit 1; }
 id asterisk >/dev/null
-for app in SendFAX ReceiveFAX SendDTMF; do asterisk -rx "core show application $app" | grep -q "Synopsis"; done
+for cmd in sendfax faxstat faxrm; do command -v "$cmd" >/dev/null; done
 asterisk -rx 'fax show capabilities' | grep -qi spandsp
 for p in /opt/sanefax /etc/sanefax.env /etc/asterisk/sanefax.conf /var/lib/sanefax /etc/systemd/system/sanefax-web.service /etc/systemd/system/sanefax-worker.service; do
  [[ ! -e "$p" ]] || { echo "Existing or partial installation: $p. Stop and inspect; no files overwritten."; exit 1; }
@@ -148,7 +148,8 @@ WantedBy=multi-user.target
 EOF
 done
 asterisk -rx 'dialplan reload'
-asterisk -rx 'dialplan show sanefax-rx' | grep -q ReceiveFAX
+rxplan=$(asterisk -rx 'dialplan show sanefax-rx')
+grep -q 'native reception disabled' <<< "$rxplan"
 for user in sanefax asterisk; do
  runuser -u "$user" -- /opt/sanefax/venv/bin/python -V
 done
