@@ -106,8 +106,17 @@ def job_detail(i):
   n=c.execute('SELECT note FROM notes WHERE job=?',(i,)).fetchone()
   settings=dict(c.execute('SELECT key,value FROM settings').fetchall())
   blocked=bool(c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatching','unknown') AND id<>?",(i,)).fetchone())
-   views=c.execute('SELECT viewer,first_seen,last_seen FROM document_views WHERE job=? AND (?=\'admin\' OR viewer=?)',(i,session['role'],session['user'])).fetchall()
- return render_template_string(BASE+DETAIL,r=r,note=n[0] if n else '',has_pdf=(R/'docs'/(i+'.pdf')).is_file(),reason=queue_reason(r,settings,blocked),views=views)
+  views=c.execute('SELECT viewer,first_seen,last_seen FROM document_views WHERE job=? AND (?=\'admin\' OR viewer=?)',(i,session['role'],session['user'])).fetchall()
+ return render_template_string(BASE+DETAIL,r=r,note=n[0] if n else '',has_pdf=bool(pdf_path(i)),reason=queue_reason(r,settings,blocked),views=views)
+def pdf_path(i):
+ p=R/'docs'/(i+'.pdf')
+ if p.is_file():return p
+ p=R/'docs'/i
+ try:
+  with p.open('rb') as f:
+   if f.read(4)==b'%PDF':return p
+ except OSError:pass
+ return None
 def count_pages(p):
  try:
   with p.open('rb') as f:
@@ -127,7 +136,7 @@ def count_pages(p):
 def queue_reason(r,settings,blocked):
  if r['status']=='queued':
   if settings.get('enabled')!='yes':return 'ارسال خروجی غیرفعال است'
-  if r['number'] not in settings.get('destinations','').split():return 'شماره در فهرست مجاز نیست'
+  if r['number'] not in settings.get('destinations','').split():return 'شماره در فهرست مجاز نیست؛ تنظیمات ارسال را بررسی کنید'
   if blocked:return 'در انتظار تعیین تکلیف ارسال قبلی'
   if r['due']>time.time():return 'زمان‌بندی / انتظار تلاش مجدد'
   if time.time()-int(settings.get('worker_heartbeat','0'))>20:return 'Worker پاسخ نمی‌دهد یا مشغول پردازش است'
@@ -199,7 +208,7 @@ def index():
  with db() as c:
   rows=visible(c); contacts=[]
   seen={r[0] for r in c.execute('SELECT job FROM document_views WHERE viewer=?',(session['user'],))}
-  available={r['id'] for r in rows if re.fullmatch('[a-f0-9]{32}',r['id']) and (R/'docs'/(r['id']+'.pdf')).is_file()}
+  available={r['id'] for r in rows if re.fullmatch('[a-f0-9]{32}',r['id']) and pdf_path(r['id']) is not None}
   blocked=bool(c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatching','unknown')").fetchone())
   settings=dict(c.execute('SELECT key,value FROM settings').fetchall())
   boxes=c.execute('SELECT * FROM mailboxes').fetchall() if session['role']=='admin' else []
@@ -315,7 +324,7 @@ def settings():
   for k,v in [('destinations',' '.join(nums)),('enabled','yes' if enabled else 'no'),('dial_prefix',prefix)]:
    c.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',(k,v))
   audit(c,'outbound settings changed')
- return redirect('/')
+ return redirect('/?tab=settings')
 @app.post('/cancel/<i>')
 def cancel(i):
  with db() as c:
@@ -386,8 +395,8 @@ def document(i):
  if not re.fullmatch('[a-f0-9]{32}',i):abort(404)
  with db() as c:r=c.execute("SELECT * FROM jobs WHERE id=? AND (?='admin' OR owner=?)",(i,session['role'],session['user'])).fetchone()
  if not r:abort(404)
- p=R/'docs'/(i+'.pdf')
- if not p.is_file():abort(404)
+ p=pdf_path(i)
+ if p is None:abort(404)
  response=send_file(p,mimetype='application/pdf',as_attachment=request.args.get('view')!='1',download_name=i+'.pdf')
  if request.args.get('view')=='1' and request.method=='GET' and response.status_code in (200,206):
   now=int(time.time())
