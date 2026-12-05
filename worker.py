@@ -85,7 +85,7 @@ def session_metrics(lines):
   return round(v-dial,2) if v is not None and dial is not None and 0<=v-dial<=3600 else None
  return delta(connect),delta(end)
 def parse_session_report(lines):
- events=[];counts={'v21':0,'hdlc':0};first={}
+ events=[];counts={'v21':0,'hdlc':0};first={};protocol={};negotiated={}
  def record(key,label,state,detail,stamp):
   if key not in first:
    first[key]=len(events);events.append(dict(label=label,state=state,detail=detail,time=stamp))
@@ -93,6 +93,23 @@ def parse_session_report(lines):
   m=re.match(r'^\w{3} \d{2} (\d{2}:\d{2}:\d{2}\.\d+):',line)
   if not m:continue
   t=m[1]
+  # Decode only explicit HylaFAX protocol trace lines, not arbitrary hex or CONNECT.
+  trace=line.split(']: ',1)[-1]
+  frame=re.search(r'(?:^|\s)(SEND|RECV|RECEIVE)\s+(?:HDLC\s+)?(DIS|DCS|TCF|CFR|FTT|MCF|EOP|MPS|EOM|DCN|DTC|PPR|RNR|RR|RTN|RTP|PPS)\b',trace,re.I)
+  if frame:
+   direction='tx' if frame[1].upper()=='SEND' else 'rx'
+   name=frame[2].upper();key=direction+'_'+name
+   if key not in protocol:protocol[key]=dict(time=t,count=0)
+   protocol[key]['count']+=1
+  for name in ('CNG','CED'):
+   if re.search(r'\b(?:detected|received|sending|sent)\s+'+name+r'\b|\b'+name+r'\s+(?:tone\s+)?(?:detected|received|sent)\b',trace,re.I):
+    key='tone_'+name
+    if key not in protocol:protocol[key]=dict(time=t,count=0)
+    protocol[key]['count']+=1
+  speed=re.search(r'(?:^|\s)(?:USE|USING)\s+([0-9]{4,5})\s+(?:bit/s|bps)\b',trace,re.I)
+  if speed and int(speed[1]) in (2400,4800,7200,9600,12000,14400,16800,19200,21600,24000,26400,28800,31200,33600):negotiated['speed']=int(speed[1])
+  if re.search(r'\b(?:USE|USING)\s+(?:ECM|error correction mode)\b',trace,re.I):negotiated['ecm']='on'
+  if re.search(r'\b(?:USE|USING)\s+(?:non-ECM|no ECM)\b',trace,re.I):negotiated['ecm']='off'
   if ']: DIAL ' in line:record('dial','شماره‌گیری مودم','done','درخواست ATDT',t)
   elif ']: --> [7:CONNECT]' in line and 'dial' in first:record('connect','CONNECT مودم','done','اتصال مودم؛ نه پاسخ قطعی SIP',t)
   elif 'TIMEOUT: receiving HDLC frame data' in line:
@@ -103,10 +120,10 @@ def parse_session_report(lines):
   elif 'SESSION END' in line:record('end','پایان نشست','done','پایان فعالیت مودم',t)
  for key in counts:
   if key in first:events[first[key]]['detail']+=' · '+str(counts[key])+' بار'
- return dict(events=events,counts=counts)
+ return dict(version=2,events=events,counts=counts,protocol=protocol,negotiated=negotiated)
 def observe(c):
  c.execute('CREATE TABLE IF NOT EXISTS fax_session_reports(job TEXT PRIMARY KEY,data TEXT NOT NULL)')
- for job,commid in c.execute("SELECT job,commid FROM fax_observations WHERE job NOT IN (SELECT job FROM fax_session_reports)").fetchall():
+ for job,commid in c.execute("SELECT job,commid FROM fax_observations WHERE job NOT IN (SELECT job FROM fax_session_reports WHERE data LIKE '%"version": 2%')").fetchall():
   if not re.fullmatch(r'\d{9}',commid):continue
   try:lines=bounded_tail(H/'log'/('c'+commid))
   except OSError:continue

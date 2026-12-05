@@ -467,3 +467,28 @@ class ExplicitIvrRouteTests(unittest.TestCase):
   self.assertIn('U(sanefax-smart-answered^${SF_JOB}^${SF_DIGITS}^${SF_BEFORE}^${SF_AFTER})',conf)
  def test_ivr_failure_not_busy(self):
   self.assertIn('اشغال واقعی مقصد تایید نشده',app.failure_help('Smart IVR stopped before DTMF: Busy'))
+
+class ProtocolEvidenceTests(unittest.TestCase):
+ def test_explicit_protocol_only(self):
+  import worker
+  report=worker.parse_session_report(['Dec 05 23:14:13.66: [1]: DIAL 123','Dec 05 23:14:26.29: [1]: --> [7:CONNECT]','Dec 05 23:14:27.00: [1]: RECV DIS','Dec 05 23:14:28.00: [1]: SEND DCS','Dec 05 23:14:29.00: [1]: USE 14400 bit/s','Dec 05 23:14:30.00: [1]: RECV MCF','Dec 05 23:14:31.00: [1]: SESSION END'])
+  self.assertEqual(report['protocol']['rx_DIS']['count'],1)
+  self.assertEqual(report['negotiated']['speed'],14400)
+  self.assertNotIn('tone_CED',report['protocol'])
+  self.assertNotIn('ecm',report['negotiated'])
+class BulkJobsTests(PanelTests):
+ def test_bulk_trash_restore_and_active_guard(self):
+  t=self.login();i='f'*32;j='e'*32
+  with app.db() as c:
+   c.execute("INSERT OR REPLACE INTO jobs(id,direction,number,status,created,owner) VALUES(?,?,?,?,?,?)",(i,'out','123','failed',123,'admin'))
+   c.execute("INSERT OR REPLACE INTO jobs(id,direction,number,status,created,owner) VALUES(?,?,?,?,?,?)",(j,'out','123','dispatching',123,'admin'))
+  try:
+   r=self.client.post('/jobs/bulk',data={'csrf':t,'job':[i,j],'action':'trash','confirm':'yes'},base_url='https://localhost')
+   self.assertEqual(r.status_code,409)
+   with app.db() as c:self.assertEqual(c.execute('SELECT hidden FROM jobs WHERE id=?',(i,)).fetchone()[0],0)
+   for action,hidden in [('trash',1),('restore',0)]:
+    r=self.client.post('/jobs/bulk',data={'csrf':t,'job':i,'action':action,'confirm':'yes'},base_url='https://localhost')
+    self.assertEqual(r.status_code,302)
+    with app.db() as c:self.assertEqual(c.execute('SELECT hidden FROM jobs WHERE id=?',(i,)).fetchone()[0],hidden)
+  finally:
+   with app.db() as c:c.execute('DELETE FROM jobs WHERE id IN (?,?)',(i,j))

@@ -57,3 +57,6 @@ Manual resend from terminal outgoing SaneFax document, prefilled editable form a
 
 ## 0.34
 Explicit configured IVR route is authoritative: validated stored pre/post waits passed by one-time AGI to Dial U; no ToneScan or silence gate before DTMF. Passive CED candidate counter retained. Unsupported smart digit syntax falls back to ordinary HylaFAX before durable submission. Historic scan timeout without DTMF/handoff shown as internal IVR stop, not confirmed remote busy. No automatic redial; no native SendFAX. Static dialplan regression added; live PBX test still required.
+
+## 0.35
+Bulk select all visible eligible documents or selected rows; transactional scoped trash/restore, no physical destruction or active-job deletion. Selection survives by pausing list replacement. Unified protocol evidence cards, merged timestamp timeline, collapsed raw route events. Explicit HylaFAX trace parser for T.30 frame labels, logged tones and negotiated speed/ECM; unknown evidence remains unknown. Historical session reports reprocessed. No RTP measurement, waveform decoder, or live two-direction media capture yet; those require separately validated collection. CSS refinements across existing screens; live browser review pending.
