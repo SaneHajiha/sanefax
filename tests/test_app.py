@@ -365,3 +365,28 @@ class AdaptiveSpeedTests(unittest.TestCase):
   c.execute("INSERT INTO fax_observations VALUES('c','123','success')")
   c.execute("INSERT INTO fax_plans VALUES('c',7200)")
   self.assertEqual(worker.adaptive_plan(c,'123'),(7200,'known'))
+
+class SmartRouteTests(unittest.TestCase):
+ def test_budget(self):
+  import worker,sqlite3
+  c=sqlite3.connect(':memory:')
+  c.executescript("CREATE TABLE fax_observations(dial,outcome,connect_seconds); CREATE TABLE fax_route_events(job,event,at); CREATE TABLE jobs(id,status,dial_number); CREATE TABLE fax_route_tokens(job,digits);")
+  self.assertEqual(worker.route_budget(c,'123',90,2),(90,6))
+  c.execute("INSERT INTO fax_observations VALUES('123','success',11.61)")
+  self.assertEqual(worker.route_budget(c,'123',90,2),(27,6))
+  c.execute("INSERT INTO fax_observations VALUES('123','t1',11.61)")
+  self.assertEqual(worker.route_budget(c,'123',90,2),(90,6))
+ def test_token(self):
+  import worker,sqlite3
+  c=sqlite3.connect(':memory:')
+  c.execute("CREATE TABLE fax_route_tokens(token PRIMARY KEY,job UNIQUE,target,digits,ring,scan,expires)")
+  token=worker.make_route(c,'a'*32,'944194934','8',90,6)
+  self.assertRegex(token,r'^88997[0-9]{12}$')
+  self.assertEqual(c.execute('SELECT target,digits FROM fax_route_tokens').fetchone(),('944194934','8'))
+  with self.assertRaises(ValueError):worker.make_route(c,'b'*32,'944194934','8,9',90,6)
+ def test_smart_flag_default(self):
+  import worker,tempfile
+  from unittest.mock import patch
+  with tempfile.TemporaryDirectory() as d:
+   with patch.object(worker,'SMART_FLAG',Path(d)/'missing'):
+    self.assertFalse(worker.smart_ready())

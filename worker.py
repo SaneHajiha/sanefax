@@ -1,8 +1,9 @@
-import os,re,time,json,sqlite3,subprocess,shutil,fcntl,tempfile
+import os,re,time,json,sqlite3,subprocess,shutil,fcntl,tempfile,secrets,math
 from datetime import datetime
 
 from pathlib import Path
 H=Path('/var/spool/hylafax')
+SMART_FLAG=Path('/etc/sanefax-smart.enabled')
 R=Path('/var/lib/sanefax/shared'); S=Path('/var/spool/asterisk'); D=S/'sanefax-data'
 def db():return sqlite3.connect(R/'fax.db',timeout=15)
 def update(i,s,d='',p=0):
@@ -92,7 +93,8 @@ def observe(c):
   tag=f[5].strip('"'); match=jobs.get(tag)
   if not match:continue
   i,jid,dial,status=match
-  if f[4]!=jid or f[7].strip('"')!=dial or not re.fullmatch(r'ttyIAX[0-9]+',f[3]) or not re.fullmatch(r'\d{9}',f[2]):continue
+  token=c.execute('SELECT token FROM fax_route_tokens WHERE job=?',(i,)).fetchone()
+  if f[4]!=jid or f[7].strip('"')!=(token[0] if token else dial) or not re.fullmatch(r'ttyIAX[0-9]+',f[3]) or not re.fullmatch(r'\d{9}',f[2]):continue
   detail=f[13].lower()
   outcome='success' if status=='success' else 't1' if 't.30 t1 timeout' in detail else 'training' if 'training' in detail or 'tcf' in detail else 'failed'
   try:connect,duration=session_metrics(bounded_tail(H/'log'/('c'+f[2])))
@@ -119,6 +121,42 @@ def adaptive_plan(c,dial):
  if outcome=='success':return speed,'known'
  if outcome=='t1':return speed,'t1'
  return speed,'baseline'
+def smart_ready():
+ # Flag is root-controlled. Never send a routing token through a normal dialplan.
+ if not SMART_FLAG.exists():return False
+ try:
+  st=SMART_FLAG.stat()
+  if st.st_uid!=0 or st.st_mode&0o022:return False
+  for peer in ('6100','6102'):
+   out=subprocess.run(['asterisk','-rx','iax2 show peer '+peer],capture_output=True,text=True,check=True,timeout=5).stdout
+   if not re.search(r'^\s*Context\s*:\s*sanefax-modems\s*$',out,re.M):return False
+  out=subprocess.run(['asterisk','-rx','dialplan show sanefax-modems'],capture_output=True,text=True,check=True,timeout=5).stdout
+  return 'sanefax-smart-entry' in out
+ except (OSError,subprocess.SubprocessError):return False
+def route_budget(c,dial,requested,before):
+ requested=max(15,min(180,int(requested)))
+ # Use recent successful observations only; a failure restores full requested budget.
+ rows=c.execute("SELECT outcome,connect_seconds FROM fax_observations WHERE dial=? ORDER BY rowid DESC LIMIT 5",(dial,)).fetchall()
+ good=[v for outcome,v in rows if outcome=='success' and v is not None and 0<=v<=180]
+ ring=min(requested,max(15,math.ceil(max(good)+15))) if good and rows[0][0]=='success' else requested
+ scan=max(2,min(12,int(before)+4))
+ # Prior successful voice->DTMF time is an observation, not an assumption about prompt semantics.
+ history=c.execute("""SELECT b.at-a.at FROM fax_route_events a JOIN fax_route_events b ON b.job=a.job AND b.event='dtmf'
+ JOIN jobs j ON j.id=a.job JOIN fax_route_tokens t ON t.job=j.id
+ WHERE a.event='answer' AND j.status='success' AND j.dial_number=? AND t.digits!=''
+ ORDER BY a.at DESC LIMIT 5""",(dial,)).fetchall()
+ valid=[r[0] for r in history if 0<=r[0]<=20]
+ if valid:scan=max(2,min(12,math.ceil(max(valid)+2)))
+ return ring,scan
+def make_route(c,i,target,digits,ring,scan):
+ if not re.fullmatch(r'[0-9]{3,26}',target) or not re.fullmatch(r'[0-9*#]{0,20}',digits):raise ValueError('unsupported smart route')
+ # Reserved prefix only in dedicated modem context. No re-use, one claim.
+ for _ in range(5):
+  token='88997'+str(secrets.randbelow(10**12)).zfill(12)
+  if not c.execute('SELECT 1 FROM fax_route_tokens WHERE token=?',(token,)).fetchone():
+   c.execute('INSERT INTO fax_route_tokens(token,job,target,digits,ring,scan,expires) VALUES(?,?,?,?,?,?,?)',(token,i,target,digits,ring,scan,int(time.time())+600))
+   return token
+ raise ValueError('route token allocation failed')
 def tick():
  try:rows=snapshot()
  except (OSError,subprocess.SubprocessError,ValueError) as e:
@@ -130,9 +168,9 @@ def tick():
   observe(c)
   settings=dict(c.execute('SELECT key,value FROM settings').fetchall())
   if c.execute("SELECT 1 FROM jobs WHERE direction='out' AND status IN ('dispatching','unknown')").fetchone():return
-  row=c.execute("SELECT id,number,dtmf,answer_wait,owner FROM jobs WHERE direction='out' AND status='queued' AND due<=? ORDER BY created LIMIT 1",(int(time.time()),)).fetchone()
+  row=c.execute("SELECT id,number,dtmf,answer_wait,owner,ring_wait FROM jobs WHERE direction='out' AND status='queued' AND due<=? ORDER BY created LIMIT 1",(int(time.time()),)).fetchone()
   if not row:return
-  i,n,digits,before,owner=row
+  i,n,digits,before,owner,requested_ring=row
   policy=c.execute('SELECT can_send FROM user_policy WHERE owner=?',(owner,)).fetchone()
   if policy and not policy[0]:
    c.execute("UPDATE jobs SET status='failed',detail='Destination denied: user send disabled' WHERE id=?",(i,));return
@@ -155,11 +193,20 @@ def tick():
   tag='SF'+i
   if any(r[1]==tag for r in rows):
    c.execute("UPDATE jobs SET status='unknown',engine_tag=?,detail='No confirmed result: existing tag' WHERE id=?",(tag,i));return
-  c.execute('INSERT OR REPLACE INTO fax_plans VALUES(?,?,?,?,?)',(i,speed,dial.count(','),host,reason))
+  transport=dial
+  if SMART_FLAG.exists():
+   if not smart_ready():
+    c.execute("UPDATE jobs SET status='failed',detail='Conversion or policy error: smart modem context not verified' WHERE id=?",(i,));return
+   try:
+    ring,scan=route_budget(c,dial,requested_ring,before)
+    transport=make_route(c,i,settings.get('dial_prefix','')+n,digits,ring,scan)
+   except ValueError:
+    c.execute("UPDATE jobs SET status='failed',detail='Conversion or policy error: unsupported smart route' WHERE id=?",(i,));return
+  c.execute('INSERT OR REPLACE INTO fax_plans VALUES(?,?,?,?,?)',(i,speed,0 if transport!=dial else dial.count(','),host,reason))
   c.execute("UPDATE jobs SET status='dispatching',stage='submitting',started=?,attempts=attempts+1,engine_tag=?,dial_number=? WHERE id=?",(int(time.time()),tag,dial,i))
  # Durable intent is committed before the external submission. Never re-submit on timeout/crash.
  try:
-  out=client(['sendfax','-h',host,'-n','-m','-B',str(speed),'-i',tag,'-t','1','-T','1','-d',dial,str(pdf)])
+  out=client(['sendfax','-h',host,'-n','-m','-B',str(speed),'-i',tag,'-t','1','-T','1','-d',transport,str(pdf)])
   ids=re.findall(r'request id is (\d+)',out,re.I)
   if len(ids)!=1:raise ValueError('Unconfirmed submission')
   with db() as c:c.execute("UPDATE jobs SET engine_id=?,stage=CASE WHEN stage='cancel_requested' THEN stage ELSE 'hylafax_queued' END WHERE id=?",(ids[0],i))
