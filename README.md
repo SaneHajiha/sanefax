@@ -39,3 +39,6 @@ Admin-only CSRF-protected settings for live route request, adaptive speed and mo
 
 ## 0.28
 Admin-only web update requests use a fixed root-owned systemd timer helper. It independently verifies main commit SHA and passing check.yml run, refuses active/queued/unknown jobs, and runs the pinned updater. No arbitrary URL, command or ref accepted from web. This trusts repository maintainers and CI; not signed release verification. First install via CLI. UI saved request and operational status separated, real switches, native fax section removed. Live route still needs manual preparation.
+
+## 0.29
+Admin-only infrastructure check/prepare/disable requests handled by fixed root helper. Specific Persian predispatch diagnosis. Preparation refuses active/queued/unknown jobs or active PBX channels, checks fixed peer identities, backs up custom overrides, reloads IAX only when necessary, verifies prerequisites and grants read-only ACL on transfer log. No generic root commands. Session-log ACL automation and live PBX validation remain outstanding. Disabling restores normal submission without removing the peer context. Existing test environment uses peers 6100/6102 only.

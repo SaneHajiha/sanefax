@@ -401,3 +401,14 @@ class SmartPanelTests(PanelTests):
    self.assertIn(b'id="smart-engine"',self.client.get('/?tab=settings',base_url='https://localhost').data)
   finally:
    with app.db() as c:c.execute("DELETE FROM settings WHERE key IN ('smart_live','smart_speed','smart_modem')")
+
+class SmartDiagnosticsTests(PanelTests):
+ def test_specific_errors(self):
+  self.assertIn('شماره‌گیری انجام نشده',app.failure_help('Conversion or policy error: smart modem context not verified'))
+  self.assertIn('مسیر هوشمند آماده نیست',app.failure_help('Smart prerequisites: system permission or modem context not verified'))
+ def test_actions_render(self):
+  self.login()
+  r=self.client.get('/?tab=settings',base_url='https://localhost')
+  self.assertEqual(r.status_code,200)
+  self.assertIn(b'/smart/action/prepare',r.data)
+  self.assertIn(b'/smart/action/diagnose',r.data)

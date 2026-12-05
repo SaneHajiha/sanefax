@@ -17,6 +17,10 @@ def take(name):
  try:(BASE/'request'/name).unlink();return True
  except FileNotFoundError:return False
 def main():
+ for action in ('disable','prepare','diagnose'):
+  if take('smart-'+action):
+   subprocess.run(['/usr/bin/python3.11','/usr/local/lib/sanefax/smart-admin.py',action],check=False,timeout=120)
+   return
  install=take('install');check=take('check')
  if not (install or check):return
  write('checking')

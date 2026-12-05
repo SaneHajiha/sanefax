@@ -186,8 +186,10 @@ def tick():
    with src.open('rb') as f:magic=f.read(1024)
    if re.search(rb'%PDF-[0-9]\.[0-9]',magic):shutil.copyfile(src,pdf)
    else:subprocess.run(['tiff2pdf','-o',str(pdf),str(src)],check=True,timeout=90,capture_output=True)
-  except (OSError,subprocess.SubprocessError):
-   c.execute("UPDATE jobs SET status='failed',detail='Conversion or policy error' WHERE id=?",(i,));return
+  except OSError as e:
+   c.execute("UPDATE jobs SET status='failed',detail=? WHERE id=?",('Document read error: '+type(e).__name__,i));return
+  except subprocess.SubprocessError as e:
+   c.execute("UPDATE jobs SET status='failed',detail=? WHERE id=?",('Document conversion error: '+type(e).__name__,i));return
   try:idle=re.findall(r'^Modem (ttyIAX\d+) .*Running and idle',client(['faxstat','-h','localhost','-s']),re.M)
   except (OSError,subprocess.SubprocessError):idle=[]
   host=choose_modem(c,dial,idle) if settings.get('smart_modem','1')=='1' else 'localhost'
@@ -198,7 +200,7 @@ def tick():
   transport=dial
   if settings.get('smart_live','0')=='1':
    if not ready:
-    c.execute("UPDATE jobs SET status='failed',detail='Conversion or policy error: smart modem context not verified' WHERE id=?",(i,));return
+    c.execute("UPDATE jobs SET status='failed',detail='Smart prerequisites: system permission or modem context not verified' WHERE id=?",(i,));return
    try:
     ring,scan=route_budget(c,dial,requested_ring,before)
     transport=make_route(c,i,settings.get('dial_prefix','')+n,digits,ring,scan)

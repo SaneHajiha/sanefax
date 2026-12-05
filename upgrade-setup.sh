@@ -6,6 +6,7 @@ install -d -o root -g root -m 0755 /var/lib/sanefax-upgrade
 install -d -o root -g sanefax -m 0730 /var/lib/sanefax-upgrade/request
 install -d -o root -g root -m 0755 /usr/local/lib/sanefax
 install -o root -g root -m 0755 "$src/upgrade-agent.py" /usr/local/lib/sanefax/upgrade-agent.py
+install -o root -g root -m 0755 "$src/smart-admin.py" /usr/local/lib/sanefax/smart-admin.py
 printf '%s\n' "$SANEFAX_REF" > /var/lib/sanefax-upgrade/installed.tmp
 chmod 0644 /var/lib/sanefax-upgrade/installed.tmp
 mv -f /var/lib/sanefax-upgrade/installed.tmp /var/lib/sanefax-upgrade/installed
