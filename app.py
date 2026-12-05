@@ -166,7 +166,7 @@ def send():
  with db() as c:
   c.execute('INSERT INTO jobs(id,direction,number,status,created,owner,due,max_retries,dtmf,answer_wait,ring_wait,post_wait) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(i,'out',n,'queued',int(time.time()),session['user'],int(time.time())+delay*60,retries,*opts));audit(c,'queue '+i)
   if request.form.get('remember')=='yes':
-  with db() as c:c.execute('INSERT OR REPLACE INTO fax_profiles VALUES(?,?,?,?,?,?)',(session['user'],n,*opts))
+   c.execute('INSERT OR REPLACE INTO fax_profiles VALUES(?,?,?,?,?,?)',(session['user'],n,*opts))
  return redirect('/')
 @app.post('/api-key')
 def api_key():
