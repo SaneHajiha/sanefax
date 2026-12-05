@@ -8,3 +8,5 @@ Fresh install 0.12: requires EL8, Issabel, Asterisk SendFAX/ReceiveFAX/SendDTMF 
 0.12.1: existing executable dependencies are reused even with no enabled RPM repositories. Missing mandatory packages are reported before installation. Optional pdfinfo is not a blocker. Passwords may be any nonempty value; use a strong password in production. No repositories are automatically enabled or rewritten.
 
 0.15 supersedes prior outbound allowlist instructions. Check queue before upgrade: queued jobs will become eligible immediately. Failed jobs are not automatically retried. Restrict access to trusted users and review PBX toll routes.
+
+0.16 Bale: use an authorized private chat or group, add the bot, obtain token and numeric chat ID, select text or PDF, test. PDF transfer discloses confidential document to an external provider; opt in only with authorization. Token is in SQLite backups; protect them. No historical automatic delivery. Unconfirmed delivery is not retried automatically.

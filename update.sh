@@ -12,7 +12,7 @@ cd "$tmp/src"
 # PDF page count is optional if pdfinfo is unavailable; install only the missing package.
 if ! command -v pdfinfo >/dev/null; then echo 'Warning: pdfinfo unavailable; install poppler-utils separately for page counts.'; fi
 /opt/sanefax/venv/bin/pip install -r requirements.txt
-/opt/sanefax/venv/bin/python -m py_compile app.py worker.py legacy.py
+/opt/sanefax/venv/bin/python -m py_compile app.py worker.py legacy.py bale.py
 /opt/sanefax/venv/bin/python -m unittest discover -s tests -v
 backup=/root/sanefax-update-$(date +%Y%m%d-%H%M%S)
 install -d -m 700 "$backup"
@@ -27,12 +27,14 @@ grep -q Synopsis <<< "$capabilities"
 systemctl stop sanefax-legacy.timer sanefax-legacy.service
 systemctl stop sanefax-worker sanefax-web
 cp -a /opt/sanefax/{app.py,worker.py,legacy.py} "$backup/"
+if [[ -f /opt/sanefax/bale.py ]]; then cp -a /opt/sanefax/bale.py "$backup/"; fi
+cp -a /etc/systemd/system/sanefax-legacy.service "$backup/"
 cp -a /var/lib/sanefax/shared/fax.db "$backup/"
 cp -a /etc/asterisk/sanefax.conf "$backup/"
 # Restore code and database on failure; no Asterisk or HylaFAX config changes.
-rollback(){ echo "Update failed; restoring previous code and database"; systemctl stop sanefax-web sanefax-worker sanefax-legacy.timer sanefax-legacy.service || true; cp -a "$backup/"{app.py,worker.py,legacy.py} /opt/sanefax/; cp -a "$backup/fax.db" /var/lib/sanefax/shared/; cp -a "$backup/sanefax.conf" /etc/asterisk/sanefax.conf; asterisk -rx "dialplan reload" || true; systemctl start sanefax-web sanefax-worker sanefax-legacy.timer || true; for attempt in $(seq 1 20); do if curl --noproxy '*' -ksf https://127.0.0.1:9443/login >/dev/null; then echo 'Rollback HTTPS health check passed'; return 0; fi; sleep 1; done; journalctl -u sanefax-web -n 40 --no-pager; return 1; }
+rollback(){ echo "Update failed; restoring previous code and database"; systemctl stop sanefax-web sanefax-worker sanefax-legacy.timer sanefax-legacy.service || true; cp -a "$backup/"{app.py,worker.py,legacy.py} /opt/sanefax/; if [[ -f "$backup/bale.py" ]]; then cp -a "$backup/bale.py" /opt/sanefax/; else rm -f /opt/sanefax/bale.py; fi; cp -a "$backup/sanefax-legacy.service" /etc/systemd/system/; systemctl daemon-reload; cp -a "$backup/fax.db" /var/lib/sanefax/shared/; cp -a "$backup/sanefax.conf" /etc/asterisk/sanefax.conf; asterisk -rx "dialplan reload" || true; systemctl start sanefax-web sanefax-worker sanefax-legacy.timer || true; for attempt in $(seq 1 20); do if curl --noproxy '*' -ksf https://127.0.0.1:9443/login >/dev/null; then echo 'Rollback HTTPS health check passed'; return 0; fi; sleep 1; done; journalctl -u sanefax-web -n 40 --no-pager; return 1; }
 trap 'rc=$?; echo "Update failed at line $LINENO (exit $rc): $BASH_COMMAND" >&2; trap - ERR; rollback; exit "$rc"' ERR
-install -m 644 app.py worker.py legacy.py /opt/sanefax/
+install -m 644 app.py worker.py legacy.py bale.py /opt/sanefax/
 install -o asterisk -g asterisk -m 0644 sanefax.conf /etc/asterisk/sanefax.conf
 asterisk -rx 'dialplan reload'
 dialplan=$(asterisk -rx 'dialplan show sanefax-tx')
@@ -64,6 +66,7 @@ UMask=0007
 NoNewPrivileges=true
 PrivateTmp=true
 ExecStart=/opt/sanefax/venv/bin/python /opt/sanefax/legacy.py
+ExecStartPost=/opt/sanefax/venv/bin/python /opt/sanefax/bale.py
 UNIT
 cat > /etc/systemd/system/sanefax-legacy.timer <<'UNIT'
 [Unit]

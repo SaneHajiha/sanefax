@@ -75,13 +75,13 @@ else
 fi
 echo "[2/6] Installing application..."
 install -d -m 755 /opt/sanefax
-install -m 644 "$src"/{app.py,worker.py,legacy.py,requirements.txt} /opt/sanefax/
+install -m 644 "$src"/{app.py,worker.py,legacy.py,bale.py,requirements.txt} /opt/sanefax/
 install -m 755 "$src/backup.sh" /opt/sanefax/backup.sh
 python3.11 -m venv /opt/sanefax/venv
 /opt/sanefax/venv/bin/pip install -r /opt/sanefax/requirements.txt
 # The installer uses umask 077 for secrets; runtime code must remain readable by service users.
 chmod -R a+rX /opt/sanefax/venv
-(cd "$src"; /opt/sanefax/venv/bin/python -m py_compile app.py worker.py legacy.py result.py; /opt/sanefax/venv/bin/python -m unittest discover -s tests -v)
+(cd "$src"; /opt/sanefax/venv/bin/python -m py_compile app.py worker.py legacy.py bale.py result.py; /opt/sanefax/venv/bin/python -m unittest discover -s tests -v)
 printf "%s" "$password" | /opt/sanefax/venv/bin/python -c '
 import secrets,sys
 from werkzeug.security import generate_password_hash
@@ -175,6 +175,7 @@ UMask=0007
 NoNewPrivileges=true
 PrivateTmp=true
 ExecStart=/opt/sanefax/venv/bin/python /opt/sanefax/legacy.py
+ExecStartPost=/opt/sanefax/venv/bin/python /opt/sanefax/bale.py
 UNIT
 cat > /etc/systemd/system/sanefax-legacy.timer <<'UNIT'
 [Unit]

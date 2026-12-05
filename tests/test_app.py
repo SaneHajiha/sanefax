@@ -162,3 +162,33 @@ class OpenDestinationTests(unittest.TestCase):
     worker.tick()
    self.assertIn('Channel: Local/922709000@from-internal/n',(root/'outgoing'/('e'*32+'.call')).read_text())
    with sqlite3.connect(root/'fax.db') as c:self.assertEqual(c.execute('SELECT status FROM jobs').fetchone()[0],'dispatching')
+
+class NavigationBaleTests(PanelTests):
+ def test_return_path(self):
+  self.assertEqual(app.list_url('/?tab=failed&q=123'),'/?tab=failed&q=123')
+  self.assertEqual(app.list_url('//example.org/'),'/')
+  self.assertEqual(app.list_url('https://example.org/'),'/')
+ def test_hide_preserves_filter(self):
+  t=self.login();i='f'*32
+  with app.db() as c:c.execute("INSERT OR REPLACE INTO jobs(id,direction,number,status,created) VALUES(?,?,?,?,?)",(i,'out','123','failed',123))
+  try:
+   r=self.client.post('/job/'+i+'/hide',data={'csrf':t,'back':'/?tab=failed&q=123'},base_url='https://localhost')
+   self.assertEqual(r.headers['Location'],'/?tab=failed&q=123')
+  finally:
+   with app.db() as c:c.execute('DELETE FROM jobs WHERE id=?',(i,))
+ def test_bale_config(self):
+  t=self.login()
+  try:
+   r=self.client.post('/bale/settings',data={'csrf':t,'mode':'text','bot_token':'123456:abcdefghijklmnop','chat_id':'123'},base_url='https://localhost')
+   self.assertEqual(r.status_code,302)
+   self.assertNotIn(b'123456:abcdefghijklmnop',self.client.get('/?tab=settings',base_url='https://localhost').data)
+  finally:
+   with app.db() as c:c.execute("DELETE FROM settings WHERE key LIKE 'bale_%'");c.execute('DELETE FROM bale_delivery')
+ def test_bale_mock(self):
+  import bale
+  from unittest.mock import patch,MagicMock
+  response=MagicMock(status=200);response.read.return_value=b'{"ok":true}'
+  with patch.object(bale.http.client,'HTTPSConnection') as conn:
+   conn.return_value.getresponse.return_value=response
+   self.assertTrue(bale.deliver({'bale_token':'123456:abcdefghijklmnop','bale_chat':'123'},'test'))
+   self.assertIn('/sendMessage',conn.return_value.request.call_args.args[1])
