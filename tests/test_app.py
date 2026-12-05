@@ -553,3 +553,26 @@ class ClassOneTraceTests(unittest.TestCase):
   self.assertEqual(worker.protocol_adaptive_plan(c,'123'),(9600,'remote_capability'))
   c.execute("INSERT INTO fax_observations VALUES('b','123','t1')")
   self.assertEqual(worker.protocol_adaptive_plan(c,'123'),(14400,'t1'))
+
+class RootCauseTests(unittest.TestCase):
+ def base(self,**kwargs):
+  return dict({'status':'failed','detail':'T.30 T1 timeout','pages':0,'dtmf':''},**kwargs)
+ def hist(self,**kwargs):
+  return dict({'t1_count':3,'modem_count':2,'other_success':1},**kwargs)
+ def test_t1_repeated_not_proof_of_destination_failure(self):
+  d=app.diagnose_fax(self.base(),{'counts':{'hdlc':1,'v21':5}}, {'answer':'answered','hangup':'2'},self.hist())
+  self.assertEqual(d['code'],'PRE_DIS')
+  self.assertIn('غیرقطعی',d['certainty'])
+  self.assertIn('مسیر صوتی',d['location'])
+  self.assertIn('نه اینکه سرور',d['technical'])
+ def test_partial_and_unknown_override(self):
+  self.assertEqual(app.diagnose_fax(self.base(pages=1),{}, {},self.hist())['code'],'PARTIAL')
+  self.assertEqual(app.diagnose_fax(self.base(status='unknown'),{}, {},self.hist())['code'],'UNKNOWN')
+ def test_local_and_ivr(self):
+  self.assertEqual(app.diagnose_fax(self.base(detail='Document read error'),{}, {},self.hist())['code'],'DOCUMENT')
+  self.assertEqual(app.diagnose_fax(self.base(detail='Busy',dtmf='8'),{}, {'scan':'TIMEOUT'},self.hist())['code'],'IVR')
+ def test_no_false_pre_dis_when_dis_received(self):
+  self.assertNotEqual(app.diagnose_fax(self.base(),{'protocol':{'rx_DIS':{'count':1}}}, {},self.hist())['code'],'PRE_DIS')
+ def test_training_ecm_mcf_busy(self):
+  for detail,code in [('training failed','TRAINING'),('ECM failure','ECM'),('missing MCF','MCF'),('Busy','BUSY'),('no answer','NO_ANSWER')]:
+   self.assertEqual(app.diagnose_fax(self.base(detail=detail),{}, {},self.hist())['code'],code)

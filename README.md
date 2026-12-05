@@ -71,3 +71,6 @@ Event-triggered updater using systemd.path fixed request markers, timer retained
 
 ## 0.38
 Decode bounded Class 1 HDLC trace subset from actual supplied Job 19 (NSF/CSI/DIS/TSI/DCS/CFR/MCF/PPS/DCN), validate frame shape and modem OK; extract receiver capabilities, training, modulation and page events. TCF inferred from explicit successful training, not independently decoded waveform. Correct SEND recv MCF direction. Backfill reports v3. On new submission, cap rate to last successful peer's explicit REMOTE best rate only if DIS is observed and adaptive speed enabled. No change to ECM, trunk or native SendFAX; no automatic redial. Independent waveform and RTP metrics still not implemented.
+
+## 0.39
+Evidence-driven Persian root cause card before timeline: success, uncertain result, partial transfer, policy/document/local route, IVR, pre-DIS T1, training, ECM, missing MCF, modem, busy/no answer, route and carrier errors. Historical comparison of exact dial and alternate modems plus successful other destinations in a bounded seven-day window; only aggregate counts shown, not other users' document data. Clearly distinguishes observed stage from suspected location, no assertion of server health without live evidence. No automatic resend or new media capture. Existing adaptive policy unchanged.
